@@ -3538,7 +3538,7 @@ end)
 print("ZORX Hub - FULL FIX Loaded!")
 
 -- ============================================================
--- AUTO SNIPE v37 (FULL FIX: RARITY + FAST START + ANTI WAIT-A-MOMENT)
+-- AUTO SNIPE v38 (HARDSPAWN 2-3s DELAY + SCAN BERULANG + SHOTFX CEPAT + FAST/INSTANT)
 -- ============================================================
 local function InstallSnipe()
 
@@ -3549,17 +3549,20 @@ local UserInputService = game:GetService("UserInputService")
 
 selectedZones = selectedZones or {}
 
--- ===== PENGATURAN AWAL =====
-local DEBUG           = true
-local SHOT_DELAY      = 0.30    -- Dinaikkan (anti wait-a-moment)
-local EGG_DELAY       = 2.50    -- Default 2.5 detik
-local STALE_AFTER     = 20.0
-local WATCH_INTERVAL  = 1.50    -- Dikurangi spam (dari 0.5)
-local RETRY_AFTER     = 8       -- Re-attempt setelah 8 detik
+-- ===== PENGATURAN =====
+local DEBUG              = true
+local FX_DELAY           = 0.02    -- Gap mini FX → Shoot (ShotFx tetap, dipercepat)
+local EGG_DELAY          = 2.5     -- Jeda antar shot (anti wait-a-moment)
+local STALE_AFTER        = 20.0
+local WATCH_INTERVAL     = 1.0     -- Scan berulang (repeat live)
+local ZONE_PROCESS_WAIT  = 2.5     -- WAJIB: tunggu 2-3s setelah select zona
+local RETRY_AFTER        = 8
+local SCAN_BURST_DELAYS  = {0, 0.3, 0.7}  -- Burst 3x saat start
 
 local SNIPE = {
     active = false, remotes = nil, rarities = {},
-    watchLoop = nil, spawnConn = nil, connectedSpawn = nil
+    watchLoop = nil, spawnConn = nil, connectedSpawn = nil,
+    zoneProcessingUntil = 0
 }
 
 -- ============================================================
@@ -3615,17 +3618,12 @@ local function cleanName(n)
     return (n:gsub("[^a-z0-9]", ""))
 end
 
--- ============================================================
--- NORMALISASI RARITY (FIX UTAMA: handle Kuno/Ancient/spasi/campuran)
--- ============================================================
 local function normalizeRarity(rar)
     if not rar then return "Unknown" end
     local lower = string.lower(tostring(rar))
-    -- Trim spasi & karakter aneh
     lower = lower:gsub("^%s+", ""):gsub("%s+$", ""):gsub("[%(%[%)%]]", "")
     lower = lower:gsub("^%s+", ""):gsub("%s+$", "")
 
-    -- Indonesian/English mapping (priority: yang lebih spesifik dulu)
     if lower:find("uncommon") or lower:find("tidakumum") then return "Uncommon" end
     if lower:find("ancient")  or lower:find("kuno")       then return "Ancient"  end
     if lower:find("secret")   or lower:find("rahasia")    then return "Secret"   end
@@ -3633,7 +3631,7 @@ local function normalizeRarity(rar)
     if lower:find("ethereal") or lower:find("astral")     then return "Ethereal" end
     if lower:find("eternal")  or lower:find("abadi")      then return "Eternal"  end
     if lower:find("cosmic")   or lower:find("kosmik")     then return "Cosmic"   end
-    if lower:find("immortal") or lower:find("abadi")      then return "Immortal" end
+    if lower:find("immortal") then return "Immortal" end
     if lower:find("mythic")   or lower:find("mitos")      then return "Mythic"   end
     if lower:find("legendary")or lower:find("legenda")    then return "Legendary"end
     if lower:find("epic")     or lower:find("epik")       then return "Epic"     end
@@ -3642,7 +3640,6 @@ local function normalizeRarity(rar)
     if lower:find("event")                                then return "Event"    end
     if lower:find("mystery")                              then return "Mystery"  end
 
-    -- Fallback: capitalize first letter
     return (lower:gsub("^%l", string.upper))
 end
 
@@ -3656,9 +3653,7 @@ for zoneId, zone in pairs(ZONE_DATA) do
     end
 end
 
--- FIX: Prioritaskan nama lookup dulu, game rarity sebagai fallback
 local function getAnimalInfo(name, directRarity)
-    -- 1) Coba lookup dari nama (lebih akurat)
     if name and type(name) == "string" and name ~= "" and name ~= "Unknown" then
         local cName = cleanName(name)
         if cName ~= "" then
@@ -3666,7 +3661,6 @@ local function getAnimalInfo(name, directRarity)
             local zone = ANIMAL_ZONE_MAP[cName]
             if rar then return rar, zone end
 
-            -- Partial match (nama ada embel-embel)
             local bestKey
             for k in pairs(ANIMAL_RARITY_MAP) do
                 if cName:find(k, 1, true) and (not bestKey or #k > #bestKey) then bestKey = k end
@@ -3677,20 +3671,14 @@ local function getAnimalInfo(name, directRarity)
         end
     end
 
-    -- 2) Fallback ke rarity dari game
-    if directRarity then
-        return normalizeRarity(directRarity), nil
-    end
-
+    if directRarity then return normalizeRarity(directRarity), nil end
     return "Unknown", nil
 end
 
--- FIX: re-check filter yang lebih robust
 local function isRaritySelected(rar)
     local count = 0
     for _, v in pairs(SNIPE.rarities) do if v then count += 1 end end
     if count == 0 then return true end
-
     local rarLower = string.lower(tostring(rar or "Unknown"))
     for selRar, isOn in pairs(SNIPE.rarities) do
         if isOn and string.lower(tostring(selRar)) == rarLower then return true end
@@ -3709,7 +3697,7 @@ local function isZoneSelected(zoneId)
 end
 
 -- ============================================================
--- LOGIKA PENEMBAKAN
+-- LOGIKA PENEMBAKAN (ShotFx CEPAT → gap mini → SHOOT)
 -- ============================================================
 local firingQueue, inQueue, lastShot = {}, {}, {}
 
@@ -3720,15 +3708,17 @@ task.spawn(function()
             inQueue[target.id] = nil
             local age = os.clock() - target.t
 
-            -- FIX: RE-CHECK FILTER sebelum nembak (filter sudah berubah?)
             if age <= STALE_AFTER and isRaritySelected(target.rarity) and isZoneSelected(target.zoneId) then
                 local R = getRemotes()
                 local char = LocalPlayer.Character
                 local hrp = char and char:FindFirstChild("HumanoidRootPart")
 
                 if R and hrp then
+                    -- 1) SHOTFX dulu (tetap ada, gap mini dipercepat)
                     if R.fx then pcall(function() R.fx:FireServer(hrp.Position) end) end
-                    task.wait(SHOT_DELAY)
+                    task.wait(FX_DELAY)
+
+                    -- 2) SHOOT
                     pcall(function() R.shoot:FireServer(target.id, true) end)
                     lastShot[target.id] = os.clock()
 
@@ -3736,6 +3726,8 @@ task.spawn(function()
                         print(string.format("[SNIPE] 🔫 Tembak %s (Rarity: %s | Age: %.1fs)",
                             tostring(target.name), tostring(target.rarity), age))
                     end
+
+                    -- 3) Jeda antar shot
                     task.wait(EGG_DELAY)
                 else
                     task.wait(0.2)
@@ -3747,7 +3739,7 @@ task.spawn(function()
                 end
             end
         else
-            task.wait(0.1)
+            task.wait(0.05)  -- responsif
         end
     end
 end)
@@ -3760,13 +3752,10 @@ local function queueAnimal(id, name, directRarity, directZone)
     local rar, zoneId = getAnimalInfo(name, directRarity)
     if directZone then zoneId = tonumber(directZone) or directZone end
 
-    -- Filter Rarity
     if not isRaritySelected(rar) then
         if DEBUG then print(string.format("[FILTER] ❌ Skip %s | Rarity: %s", tostring(name), tostring(rar))) end
         return
     end
-
-    -- Filter Zona
     if not isZoneSelected(zoneId) then
         if DEBUG then print(string.format("[FILTER] ❌ Skip %s | Zona: %s", tostring(name), tostring(zoneId))) end
         return
@@ -3777,7 +3766,6 @@ local function queueAnimal(id, name, directRarity, directZone)
         id = id, name = name, rarity = rar, zoneId = zoneId,
         rank = RARITY_RANK[rar] or 0, t = os.clock()
     })
-
     table.sort(firingQueue, function(a, b)
         if a.rank ~= b.rank then return a.rank > b.rank end
         return a.t < b.t
@@ -3817,11 +3805,19 @@ local function connectSpawn()
     end)
 end
 
+-- ============================================================
+-- FORCE SCAN (fast, instant, dengan zone processing check)
+-- ============================================================
 local lastScan = 0
-local function forceScan()
+local function forceScan(minThrottle)
     if not SNIPE.active then return end
-    -- FIX: throttle dikurangi ke 0.3 detik (dari 1.0) biar click zone langsung work
-    if os.clock() - lastScan < 0.3 then return end
+    -- Skip kalau zona sedang processing (2-3s)
+    if os.clock() < SNIPE.zoneProcessingUntil then
+        if DEBUG then print("[SCAN] ⏳ Zona masih processing, skip") end
+        return
+    end
+    minThrottle = minThrottle or 0.1
+    if os.clock() - lastScan < minThrottle then return end
     lastScan = os.clock()
 
     task.spawn(function()
@@ -3851,6 +3847,7 @@ local function stopSnipe()
     SNIPE.active = false
     firingQueue = {}
     inQueue = {}
+    SNIPE.zoneProcessingUntil = 0
     if SNIPE.spawnConn then SNIPE.spawnConn:Disconnect(); SNIPE.spawnConn = nil end
     SNIPE.connectedSpawn = nil
     if SNIPE.watchLoop then pcall(task.cancel, SNIPE.watchLoop); SNIPE.watchLoop = nil end
@@ -3860,12 +3857,13 @@ local function startSnipe()
     local R = getRemotes(); if not R then return false, "Remote tidak ada!" end
     stopSnipe()
     SNIPE.active = true
-    lastScan = 0  -- reset throttle
+    lastScan = 0
+    SNIPE.zoneProcessingUntil = 0
     connectSpawn()
 
-    -- FIX: Fire watch 3x langsung (0ms, 300ms, 800ms) biar cepat detect
+    -- BURST INSTAN 3x biar cepat detect
     task.spawn(function()
-        for _, delay in ipairs({0, 0.3, 0.8}) do
+        for _, delay in ipairs(SCAN_BURST_DELAYS) do
             if not SNIPE.active then return end
             if delay > 0 then task.wait(delay) end
             local RM = getRemotes()
@@ -3876,15 +3874,18 @@ local function startSnipe()
         end
     end)
 
+    -- SCAN BERULANG (repeat live) — skip saat zona processing
     SNIPE.watchLoop = task.spawn(function()
         while SNIPE.active do
-            pcall(function()
-                local RM = getRemotes()
-                if RM then
-                    if SNIPE.connectedSpawn ~= RM.spawn then connectSpawn() end
-                    RM.watch:FireServer(buildZoneArray())
-                end
-            end)
+            if os.clock() >= SNIPE.zoneProcessingUntil then
+                pcall(function()
+                    local RM = getRemotes()
+                    if RM then
+                        if SNIPE.connectedSpawn ~= RM.spawn then connectSpawn() end
+                        RM.watch:FireServer(buildZoneArray())
+                    end
+                end)
+            end
             task.wait(WATCH_INTERVAL)
         end
     end)
@@ -3915,7 +3916,7 @@ local function loadSniperPanel()
         end)
     end
 
-    -- FARM (ZONA)
+    -- ===== FARM (ZONA) =====
     createUiOnlySectionLabel("FARM", order); order += 1
     local dropdownRow = Instance.new("Frame")
     dropdownRow.Size = UDim2.new(1, -10, 0, 42); dropdownRow.BackgroundColor3 = Colors.Slot
@@ -3932,7 +3933,7 @@ local function loadSniperPanel()
 
     local drDesc = Instance.new("TextLabel")
     drDesc.Size = UDim2.new(1, -145, 0, 12); drDesc.Position = UDim2.new(0, 10, 0, 22)
-    drDesc.BackgroundTransparency = 1; drDesc.Text = "Pilih satu atau beberapa zona"
+    drDesc.BackgroundTransparency = 1; drDesc.Text = "Pilih zona (auto tunggu 2.5s)"
     drDesc.TextColor3 = Colors.SubText; drDesc.Font = Enum.Font.Gotham; drDesc.TextSize = 9
     drDesc.TextXAlignment = Enum.TextXAlignment.Left; drDesc.Parent = dropdownRow
 
@@ -3986,10 +3987,25 @@ local function loadSniperPanel()
             Instance.new("UIPadding", item).PaddingLeft = UDim.new(0, 8)
 
             item.MouseButton1Click:Connect(function()
+                -- ===== UI INSTAN =====
                 if zoneName == "None" then table.clear(selectedZones) else selectedZones[zoneName] = not selectedZones[zoneName] or nil end
-                updateZoneDisplay(); refreshZonePopup()
+                updateZoneDisplay()
+                refreshZonePopup()
                 if rPopupVisible then refreshRarityPopup() end
-                forceScan()
+
+                -- ===== HARDSPAWN: tunggu 2.5s (server proses zona baru) =====
+                SNIPE.zoneProcessingUntil = os.clock() + ZONE_PROCESS_WAIT
+                if DEBUG then
+                    print(string.format("[ZONE] ⏱️ '%s' dipilih | tunggu %.1fs untuk scan", tostring(zoneName), ZONE_PROCESS_WAIT))
+                end
+
+                task.spawn(function()
+                    task.wait(ZONE_PROCESS_WAIT)
+                    SNIPE.zoneProcessingUntil = 0  -- clear flag
+                    lastScan = 0                    -- bypass throttle
+                    forceScan(0)                    -- scan instan
+                    if DEBUG then print("[ZONE] 🔍 Scan ulang setelah proses (fast)") end
+                end)
             end)
         end
     end
@@ -3998,7 +4014,7 @@ local function loadSniperPanel()
     end)
     updateZoneDisplay()
 
-    -- RARITY
+    -- ===== RARITY =====
     createUiOnlySectionLabel("RARITY", order); order += 1
 
     local rarRow = Instance.new("Frame")
@@ -4016,7 +4032,7 @@ local function loadSniperPanel()
 
     local rrDesc = Instance.new("TextLabel")
     rrDesc.Size = UDim2.new(1, -145, 0, 12); rrDesc.Position = UDim2.new(0, 10, 0, 22)
-    rrDesc.BackgroundTransparency = 1; rrDesc.Text = "Pilih Rarity"; rrDesc.TextColor3 = Colors.SubText
+    rrDesc.BackgroundTransparency = 1; rrDesc.Text = "Pilih Rarity (instant)"; rrDesc.TextColor3 = Colors.SubText
     rrDesc.Font = Enum.Font.Gotham; rrDesc.TextSize = 9; rrDesc.TextXAlignment = Enum.TextXAlignment.Left; rrDesc.Parent = rarRow
 
     local rBox = Instance.new("TextButton")
@@ -4066,7 +4082,6 @@ local function loadSniperPanel()
 
     function refreshRarityPopup()
         local available = getAvailableRarities()
-        -- FIX: Jangan auto-clear rarity (biar filter konsisten sesuai user)
         updateRarityDisplay()
 
         if #cachedRarityButtons == 0 then
@@ -4088,7 +4103,10 @@ local function loadSniperPanel()
                         btn.BackgroundTransparency = sel and 0 or 1
                         btn.TextColor3 = sel and Color3.fromRGB(28, 28, 34) or Colors.Text
                     end
-                    forceScan()
+                    -- INSTANT scan (rarity tidak perlu tunggu 2-3s)
+                    lastScan = 0
+                    forceScan(0)
+                    if DEBUG then print(string.format("[RARITY] ⚡ %s di-toggle → scan instan", rar)) end
                 end)
                 item:SetAttribute("RarityName", rar)
                 table.insert(cachedRarityButtons, item)
@@ -4114,7 +4132,7 @@ local function loadSniperPanel()
     end)
     updateRarityDisplay()
 
-    -- AUTOMATIC SNIPE
+    -- ===== AUTOMATIC SNIPE =====
     createUiOnlySectionLabel("Automatic Snipe", order); order += 1
     local card = Instance.new("Frame")
     card.Size = UDim2.new(1, -10, 0, 44); card.BackgroundColor3 = Colors.Slot
@@ -4132,7 +4150,7 @@ local function loadSniperPanel()
 
     local descLabel = Instance.new("TextLabel")
     descLabel.Size = UDim2.new(1, -62, 0, 18); descLabel.Position = UDim2.new(0, 10, 0, 22)
-    descLabel.BackgroundTransparency = 1; descLabel.Text = "Live Scan Mode"; descLabel.TextColor3 = Colors.SubText
+    descLabel.BackgroundTransparency = 1; descLabel.Text = "Live Scan (repeat)"; descLabel.TextColor3 = Colors.SubText
     descLabel.Font = Enum.Font.Gotham; descLabel.TextSize = 9; descLabel.TextXAlignment = Enum.TextXAlignment.Left
     descLabel.TextYAlignment = Enum.TextYAlignment.Top; descLabel.TextWrapped = true; descLabel.ZIndex = 2; descLabel.Parent = card
 
@@ -4153,15 +4171,19 @@ local function loadSniperPanel()
             local ok, err = startSnipe()
             if not ok then
                 descLabel.Text = "⚠ " .. err; descLabel.TextColor3 = Colors.Red; task.wait(2)
-                descLabel.Text = "Live Scan Mode"; descLabel.TextColor3 = Colors.SubText; return
+                descLabel.Text = "Live Scan (repeat)"; descLabel.TextColor3 = Colors.SubText; return
             end
-        else stopSnipe() end
+            if DEBUG then print("[TOGGLE] ▶️ Auto Snipe ON — burst 3x + repeat 1s") end
+        else
+            stopSnipe()
+            if DEBUG then print("[TOGGLE] ⏹️ Auto Snipe OFF") end
+        end
         toggle.Text = isOn and "✓" or ""
         toggle.BackgroundColor3 = isOn and Color3.fromRGB(246, 246, 250) or Color3.fromRGB(38, 38, 46)
         toggleStroke.Color = isOn and Color3.fromRGB(246, 246, 250) or Color3.fromRGB(100, 100, 112)
     end)
 
-    -- === SLIDER KECEPATAN (2.0s - 5.0s, min dinaikkan anti wait-a-moment) ===
+    -- ===== SLIDER KECEPATAN =====
     local sliderRow = Instance.new("Frame")
     sliderRow.Size = UDim2.new(1, -10, 0, 46); sliderRow.BackgroundColor3 = Colors.Slot
     sliderRow.BorderSizePixel = 0; sliderRow.LayoutOrder = order; order += 1; sliderRow.Parent = Scroll
@@ -4231,7 +4253,7 @@ local function loadSniperPanel()
 end
 
 createSidebarButton("Sniper", 1, "76551269066313", loadSniperPanel)
-print("[SNIPE] ✅ v37 - Full Fix: Rarity Normalized, Fast Start, Anti Wait-a-Moment")
+print("[SNIPE] ✅ v38 — HardSpawn 2.5s delay | Scan repeat 1s | ShotFx fast | Fast+Instant UI")
 
 end -- InstallSnipe
 InstallSnipe()
