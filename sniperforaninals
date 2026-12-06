@@ -4293,67 +4293,86 @@ task.spawn(function()
         FeatureHooks.selectedPetsToSell = { select = nil }
     end
 
-    -- ============================================================
-    -- AUTO TRAIN X2 BOOST: FireServer AfkBoost + Auto TP ke Dummy Sendiri
-    -- ============================================================
+    -- ==========================================
+    -- AUTO TP + AUTO FIRE AfkBoost (dipicu toggle Auto Train X2 Boost)
+    -- ==========================================
     local x2BoostRunning = false
 
     FeatureHooks.autoTrainX2Boost.on = function()
         if x2BoostRunning then return end
         x2BoostRunning = true
 
-        -- === 1) FIRE REMOTE AfkBoost ===
+        local Players   = game:GetService("Players")
+        local Workspace = game:GetService("Workspace")
+        local RS        = game:GetService("ReplicatedStorage")
+        local plr       = Players.LocalPlayer
+        local uid       = tostring(plr.UserId)
+
+        -- === 1. REMOTE LOOP (JALAN SELAMA TOGGLE ON) ===
         task.spawn(function()
-            local RS = game:GetService("ReplicatedStorage")
-            local ok, err = pcall(function()
-                RS:WaitForChild("Remotes"):WaitForChild("AfkBoost"):FireServer()
-            end)
-            if not ok then warn("[X2Boost] FireServer gagal: " .. tostring(err)) end
+            local remotes = RS:WaitForChild("Remotes", 10)
+            if not remotes then
+                warn("[REMOTE] Folder 'Remotes' gak ketemu di ReplicatedStorage.")
+                return
+            end
+            local rem = remotes:WaitForChild("AfkBoost", 10)
+            if not rem then
+                warn("[REMOTE] Remote 'AfkBoost' gak ketemu.")
+                return
+            end
+
+            print("[REMOTE] AfkBoost loop ON (20x/detik)")
+            while x2BoostRunning do
+                pcall(function() rem:FireServer() end)
+                task.wait(0.05) -- 20x/detik
+            end
+            print("[REMOTE] AfkBoost loop STOP.")
         end)
 
-        -- === 2) AUTO TP KE DUMMY LU SENDIRI ===
+        -- === 2. TP KE DUMMY (RETRY SAMPAI 30 DETIK) ===
         task.spawn(function()
-            local plr = game:GetService("Players").LocalPlayer
-            local char = plr.Character or plr.CharacterAdded:Wait()
-            local hrp = char:WaitForChild("HumanoidRootPart")
-            local Workspace = game:GetService("Workspace")
+            local function getHRP()
+                local c = plr.Character or plr.CharacterAdded:Wait()
+                return c:FindFirstChild("HumanoidRootPart")
+            end
 
-            local targetUserId = tostring(plr.UserId)
-            print("[TP] Mencari AFK Station untuk ID lu: " .. targetUserId)
+            local function findDummyPos()
+                local afk = Workspace:FindFirstChild("AfkStations"); if not afk then return end
+                local st  = afk:FindFirstChild(uid);                 if not st  then return end
+                local man = st:FindFirstChild("Mannequin");          if not man then return end
+                local d   = man:FindFirstChild("Dummy");             if not d   then return end
+                if d:IsA("BasePart") then return d.Position end
+                local root = d.PrimaryPart
+                    or d:FindFirstChild("HumanoidRootPart")
+                    or d:FindFirstChildWhichIsA("BasePart")
+                return root and root.Position
+            end
 
-            local afkFolder = Workspace:FindFirstChild("AfkStations")
-            local targetPos = nil
+            print("[TP] Target UserId: " .. uid)
 
-            if afkFolder then
-                local station = afkFolder:FindFirstChild(targetUserId)
-                if station then
-                    local mannequin = station:FindFirstChild("Mannequin")
-                    if mannequin then
-                        local dummy = mannequin:FindFirstChild("Dummy")
-                        if dummy then
-                            if dummy:IsA("BasePart") then
-                                targetPos = dummy.Position
-                            elseif dummy:IsA("Model") then
-                                local root = dummy.PrimaryPart
-                                    or dummy:FindFirstChild("HumanoidRootPart")
-                                    or dummy:FindFirstChildWhichIsA("BasePart")
-                                if root then targetPos = root.Position end
-                            end
+            local ok = false
+            for _ = 1, 60 do -- max 30 detik
+                if not x2BoostRunning then return end
+                local pos = findDummyPos()
+                if pos then
+                    local hrp = getHRP()
+                    if hrp then
+                        local target = pos + Vector3.new(0, 3, 0)
+                        hrp.CFrame = CFrame.new(target)
+                        task.wait(0.05)
+                        hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+                        if (hrp.Position - target).Magnitude < 5 then
+                            ok = true
+                            print("[TP] Sukses TP ke Dummy lu!")
+                            break
                         end
                     end
                 end
+                task.wait(0.5)
             end
 
-            if targetPos then
-                print("[TP] Ketemu Dummy milik lu!")
-                local finalPos = targetPos + Vector3.new(0, 3, 0)
-                hrp.CFrame = CFrame.new(finalPos)
-                task.wait(0.1)
-                hrp.CFrame = CFrame.new(finalPos)
-                hrp.Velocity = Vector3.new(0, 0, 0)
-                print("[TP] Sukses pindah ke Dummy lu!")
-            else
-                warn("[TP] Gagal! Lu belum AFK atau dummy lu belum muncul di server ini.")
+            if not ok then
+                warn("[TP] Gagal TP. Pastikan lu udah duduk di AFK Station dulu.")
             end
         end)
     end
