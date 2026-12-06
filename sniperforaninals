@@ -4257,3 +4257,126 @@ print("[SNIPE] ✅ v38 — HardSpawn 2.5s delay | Scan repeat 1s | ShotFx fast |
 
 end -- InstallSnipe
 InstallSnipe()
+
+--============================================================
+-- TAB "ZorxMISC" - PASANG PALING BAWAH SCRIPT
+-- (tempel SETELAH baris createSidebarButton("Sniper", ...))
+--
+-- Tab BARU di sidebar hub yang sudah ada, tepat di bawah tab Sniper.
+-- Tidak membuat UI baru dan tidak mengubah tab Misc yang lama.
+--============================================================
+task.spawn(function()
+    if not (clearContent and createSidebarButton and createUiOnlySectionLabel
+        and createUiOnlyToggle and createUiOnlyDropdown
+        and SidebarButtonContainer and sidebarButtons
+        and uiOnlyToggles and uiOnlySelections) then
+        warn("[ZorxMISC] Helper hub tidak ditemukan. Pasang kode ini paling bawah script hub, setelah tab Sniper.")
+        return
+    end
+
+    local oldTab = SidebarButtonContainer:FindFirstChild("ZorxMISC")
+    if oldTab then
+        for i = #sidebarButtons, 1, -1 do
+            if sidebarButtons[i] == oldTab then table.remove(sidebarButtons, i) end
+        end
+        oldTab:Destroy()
+    end
+
+    -- State + hook per fitur (dibuat kalau belum ada, yang sudah ada tidak ditimpa)
+    local toggleKeys = {
+        "autoBuyWeapon", "autoUpgradeBase", "autoBuyTraining",
+        "autoTrainX2Boost", "autoEquipBestPet", "autoSellAll",
+    }
+    for _, key in ipairs(toggleKeys) do
+        if uiOnlyToggles[key] == nil then uiOnlyToggles[key] = false end
+        if FeatureHooks and FeatureHooks[key] == nil then FeatureHooks[key] = { on = nil, off = nil } end
+    end
+    uiOnlySelections.selectedPetsToSell = uiOnlySelections.selectedPetsToSell or {}
+    if FeatureHooks and FeatureHooks.selectedPetsToSell == nil then
+        FeatureHooks.selectedPetsToSell = { select = nil }
+    end
+
+    -- ============================================================
+    -- AUTO TP KE DUMMY LU SENDIRI (dipicu dari Auto Train X2 Boost ON/OFF)
+    -- ============================================================
+    FeatureHooks.autoTrainX2Boost.on = function()
+        local plr = game:GetService("Players").LocalPlayer
+        local char = plr.Character or plr.CharacterAdded:Wait()
+        local hrp = char:WaitForChild("HumanoidRootPart")
+        local Workspace = game:GetService("Workspace")
+
+        -- === OTOMATIS AMBIL ID LU SENDIRI ===
+        local targetUserId = tostring(plr.UserId)
+        print("[TP] Mencari AFK Station untuk ID lu: " .. targetUserId)
+
+        local afkFolder = Workspace:FindFirstChild("AfkStations")
+        local targetPos = nil
+
+        if afkFolder then
+            local station = afkFolder:FindFirstChild(targetUserId)
+            if station then
+                local mannequin = station:FindFirstChild("Mannequin")
+                if mannequin then
+                    local dummy = mannequin:FindFirstChild("Dummy")
+                    if dummy then
+                        if dummy:IsA("BasePart") then
+                            targetPos = dummy.Position
+                        elseif dummy:IsA("Model") then
+                            local root = dummy.PrimaryPart
+                                or dummy:FindFirstChild("HumanoidRootPart")
+                                or dummy:FindFirstChildWhichIsA("BasePart")
+                            if root then targetPos = root.Position end
+                        end
+                    end
+                end
+            end
+        end
+
+        if targetPos then
+            print("[TP] Ketemu Dummy milik lu!")
+            local finalPos = targetPos + Vector3.new(0, 3, 0)
+            hrp.CFrame = CFrame.new(finalPos)
+            task.wait(0.1)
+            hrp.CFrame = CFrame.new(finalPos)
+            hrp.Velocity = Vector3.new(0, 0, 0)
+            print("[TP] Sukses pindah ke Dummy lu!")
+        else
+            warn("[TP] Gagal! Lu belum AFK atau dummy lu belum muncul di server ini.")
+            warn("Coba duduk di AFK Station dulu, baru execute script ini.")
+        end
+    end
+
+    FeatureHooks.autoTrainX2Boost.off = function()
+        print("[TP] Auto Train X2 Boost OFF.")
+    end
+
+    -- ============================================================
+    -- PANEL ZorxMISC (ISI SAMA PERSIS DENGAN TAB MISC)
+    -- ============================================================
+    local function loadZorxMiscPanel()
+        clearContent()
+        local order = 1
+        createUiOnlySectionLabel("ZorxMISC", order); order += 1
+
+        local miscItems = {
+            {"Auto Buy Weapon", "autoBuyWeapon", "toggle"},
+            {"Auto Upgrade Base", "autoUpgradeBase", "toggle"},
+            {"Auto Buy Training", "autoBuyTraining", "toggle"},
+            {"Auto Train X2 Boost", "autoTrainX2Boost", "toggle"},
+            {"Auto Equip Best Pet", "autoEquipBestPet", "toggle"},
+            {"Auto Sell All", "autoSellAll", "toggle"},
+            {"Select Pet To Sell", "selectedPetsToSell", "multi"},
+        }
+        for _, item in ipairs(miscItems) do
+            createUiOnlySectionLabel(item[1], order); order += 1
+            if item[3] == "multi" then
+                createUiOnlyDropdown(item[1], "Bisa pilih lebih dari satu", order, item[2], {}, true)
+            else
+                createUiOnlyToggle(item[1], "Hook terpisah - aksi game belum diisi", order, item[2])
+            end
+            order += 1
+        end
+    end
+
+    createSidebarButton("ZorxMISC", 2, "112245774650566", loadZorxMiscPanel)
+end)
