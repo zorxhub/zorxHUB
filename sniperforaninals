@@ -4302,7 +4302,11 @@ task.spawn(function()
     local function ensureHook(key, default)
         if FeatureHooks and FeatureHooks[key] == nil then FeatureHooks[key] = default end
     end
-    for _, key in ipairs({ "autoBuyTraining", "autoUpgradeBase", "autoTrainX2Boost", "autoEquipBestPet", "autoSellAll" }) do
+    for _, key in ipairs({
+        "autoBuyTraining", "autoUpgradeBase",
+        "autoTrainX2Boost", "autoEquipBestPet", "autoSellAll",
+        "autoBuyWeaponList"          -- toggle baru
+    }) do
         if uiOnlyToggles[key] == nil then uiOnlyToggles[key] = false end
         ensureHook(key, { on = nil, off = nil })
     end
@@ -4316,7 +4320,7 @@ task.spawn(function()
     local popupsToClean = {}
 
     -- ============================================================
-    -- UTIL PARSE/FORMAT UANG (dipakai di dalam kartu minimum)
+    -- UTIL PARSE/FORMAT UANG
     -- ============================================================
     local function parseMoneyStr(text)
         if not text then return 0 end
@@ -4346,7 +4350,7 @@ task.spawn(function()
     end
 
     -- ============================================================
-    -- DROPDOWN POPUP ALA "SELECT ZONE" (multi-pilih, ada item "None")
+    -- DROPDOWN POPUP ALA "SELECT ZONE"
     -- ============================================================
     local function createSelectZoneStyleDropdown(title, description, order, stateKey, options, selected)
         local row = Instance.new("Frame")
@@ -4528,7 +4532,7 @@ task.spawn(function()
     end
 
     -- ============================================================
-    -- KARTU TEKS "MINIMUM" — SUDAH DI-FIX: MENERIMA K/M/B/T/Qa/Qi/Sx
+    -- KARTU TEKS "MINIMUM" — input bebas, placeholder "Minimum"
     -- ============================================================
     local function createMinimumTextCard(title, description, order, stateKey)
         local card = Instance.new("Frame")
@@ -4574,7 +4578,7 @@ task.spawn(function()
         box.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
         box.BorderSizePixel = 0
         box.Text = (eco[stateKey] ~= nil) and formatShortStr(eco[stateKey]) or ""
-        box.PlaceholderText = "cth: 5K / 1.5M / 2Qi"
+        box.PlaceholderText = "Minimum"        -- ⬅️ sesuai permintaan
         box.PlaceholderColor3 = Colors.SubText
         box.TextColor3 = Colors.Text
         box.Font = Enum.Font.Gotham
@@ -4583,23 +4587,16 @@ task.spawn(function()
         box.Parent = card
         Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
 
-        -- ================================================
-        -- FIX: hanya buang karakter yang benar-benar tidak valid.
-        -- Huruf k/m/b/t/q/a/i/s/x (dan kapital) DIPERTAHANKAN.
-        -- ================================================
+        -- Izinkan digit, titik, dan suffix K/M/B/T/Qa/Qi/Sx
         local cleaning = false
         box:GetPropertyChangedSignal("Text"):Connect(function()
             if cleaning then return end
             local raw = box.Text or ""
-            -- Buang semua kecuali digit, titik, dan huruf suffix
             local clean = raw:gsub("[^%d%.kmbtqaisxKMBTQAISX]", "")
-            -- Rapikan: hanya boleh 1 titik
             local dot = clean:find(".", 1, true)
             if dot then
                 clean = clean:sub(1, dot) .. (clean:sub(dot + 1):gsub("%.", ""))
             end
-            -- Batasi panjang suffix: max 2 huruf di belakang angka
-            -- (q + a / q + i / s + x), jadi kalau user ketik lebih, buang sisa
             local suffix = clean:match("[kmbtqaisxKMBTQAISX]+$") or ""
             if #suffix > 2 then
                 clean = clean:sub(1, #clean - (#suffix - 2))
@@ -4611,15 +4608,12 @@ task.spawn(function()
             end
         end)
 
-        -- ================================================
-        -- FIX: parse format K/M/B/T/Qa/Qi/Sx saat selesai ngetik
-        -- ================================================
         box.FocusLost:Connect(function()
             local value = parseMoneyStr(box.Text)
             eco[stateKey] = (value > 0) and value or nil
             if value > 0 then
                 cleaning = true
-                box.Text = formatShortStr(value)   -- tampilkan versi rapi
+                box.Text = formatShortStr(value)
                 cleaning = false
             end
             callFeatureHook(stateKey, "input", eco[stateKey])
@@ -4643,18 +4637,23 @@ task.spawn(function()
 
         createUiOnlySectionLabel("Economy", nextOrder())
 
+        -- === Auto Buy Weapon: dropdown + Minimum + TOGGLE ON/OFF ===
         createUiOnlySectionLabel("Auto Buy Weapon", nextOrder())
         createSelectZoneStyleDropdown("Auto Buy Weapon", "Pilih satu atau beberapa weapon", nextOrder(), "autoBuyWeapon", WEAPON_OPTIONS, eco.weapons)
         createMinimumTextCard("Buy Minimum", "Ketik minimum harga beli", nextOrder(), "buyWeaponMin")
+        createUiOnlyToggle("Auto Buy Weapon List", "Aktifkan untuk mulai beli weapon", nextOrder(), "autoBuyWeaponList")
 
+        -- === Auto Buy Training ===
         createUiOnlySectionLabel("Auto Buy Training", nextOrder())
         createUiOnlyToggle("Auto Buy Training", "Hook terpisah - aksi game belum diisi", nextOrder(), "autoBuyTraining")
         createMinimumTextCard("Minimum Harga", "Ketik minimum harga", nextOrder(), "autoBuyTrainingMin")
 
+        -- === Auto Upgrade Base ===
         createUiOnlySectionLabel("Auto Upgrade Base", nextOrder())
         createUiOnlyToggle("Auto Upgrade Base", "Hook terpisah - aksi game belum diisi", nextOrder(), "autoUpgradeBase")
         createMinimumTextCard("Minimum Harga", "Ketik minimum harga", nextOrder(), "autoUpgradeBaseMin")
 
+        -- === Fitur lama ===
         for _, item in ipairs({
             { "Auto Train X2 Boost", "autoTrainX2Boost" },
             { "Auto Equip Best Pet", "autoEquipBestPet" },
@@ -4671,18 +4670,13 @@ task.spawn(function()
 end)
 
 --============================================================
--- IMPLEMENTASI HOOK ECONOMY
--- (Auto Buy Weapon, Auto Buy Training, Auto Upgrade Base)
--- Tempel SETELAH blok Tab Economy di atas.
+-- IMPLEMENTASI HOOK ECONOMY (fungsi penuh)
 --============================================================
 task.spawn(function()
     local Players = game:GetService("Players")
     local RS      = game:GetService("ReplicatedStorage")
     local plr     = Players.LocalPlayer
 
-    -- ============================================================
-    -- UTIL: parse (support K/M/B/T/Qa/Qi/Sx) + format + scan uang
-    -- ============================================================
     local function parseMoney(text)
         if not text then return 0 end
         text = string.lower(tostring(text)):gsub("%s+", "")
@@ -4729,17 +4723,11 @@ task.spawn(function()
         return highest
     end
 
-    -- ============================================================
-    -- REMOTE
-    -- ============================================================
     local remotes = RS:WaitForChild("Remotes", 10)
     local gunShopBuyRemote  = remotes and remotes:WaitForChild("GunShopBuy", 10)
     local afkUpgradeRemote  = remotes and remotes:WaitForChild("AfkUpgrade", 10)
     local farmUpgradeRemote = remotes and remotes:WaitForChild("FarmUpgrade", 10)
 
-    -- ============================================================
-    -- URUTAN WEAPON (harus sama dengan WEAPON_OPTIONS di Tab Economy)
-    -- ============================================================
     local WEAPON_ORDER = {
         "Sidekick", "Bandit Six", "Thumper", "Prairie Lever", "Talon",
         "Bushwhacker", "Ridgeback", "Longhorn", "Riptide", "Glacier",
@@ -4754,37 +4742,37 @@ task.spawn(function()
         return nil
     end
 
-    -- ============================================================
-    -- STATE
-    -- ============================================================
     local eco = _G.ZorxEconomy or {}
     _G.ZorxEconomy = eco
     if type(eco.weapons) ~= "table" then eco.weapons = {} end
 
     if not FeatureHooks then FeatureHooks = {} end
-    FeatureHooks.autoBuyWeapon       = FeatureHooks.autoBuyWeapon       or {}
-    FeatureHooks.autoBuyTraining     = FeatureHooks.autoBuyTraining     or {}
-    FeatureHooks.autoUpgradeBase     = FeatureHooks.autoUpgradeBase     or {}
-    FeatureHooks.buyWeaponMin        = FeatureHooks.buyWeaponMin        or {}
-    FeatureHooks.autoBuyTrainingMin  = FeatureHooks.autoBuyTrainingMin  or {}
-    FeatureHooks.autoUpgradeBaseMin  = FeatureHooks.autoUpgradeBaseMin  or {}
+    FeatureHooks.autoBuyWeapon         = FeatureHooks.autoBuyWeapon         or {}
+    FeatureHooks.autoBuyWeaponList     = FeatureHooks.autoBuyWeaponList     or {}
+    FeatureHooks.autoBuyTraining       = FeatureHooks.autoBuyTraining       or {}
+    FeatureHooks.autoUpgradeBase       = FeatureHooks.autoUpgradeBase       or {}
+    FeatureHooks.buyWeaponMin          = FeatureHooks.buyWeaponMin          or {}
+    FeatureHooks.autoBuyTrainingMin    = FeatureHooks.autoBuyTrainingMin    or {}
+    FeatureHooks.autoUpgradeBaseMin    = FeatureHooks.autoUpgradeBaseMin    or {}
 
     -- ============================================================
-    -- AUTO BUY WEAPON
+    -- AUTO BUY WEAPON LIST (toggle ON/OFF)
+    --   Saat ON: cek uang >= buyWeaponMin → beli semua weapon terpilih
+    --   Saat OFF: berhenti
     -- ============================================================
-    local autoBuyWeaponEnabled = false
+    local autoBuyWeaponListEnabled = false
     local buyingWeapon = false
 
-    FeatureHooks.autoBuyWeapon.on = function()
-        autoBuyWeaponEnabled = true
+    FeatureHooks.autoBuyWeaponList.on = function()
+        autoBuyWeaponListEnabled = true
     end
-    FeatureHooks.autoBuyWeapon.off = function()
-        autoBuyWeaponEnabled = false
+    FeatureHooks.autoBuyWeaponList.off = function()
+        autoBuyWeaponListEnabled = false
     end
 
     task.spawn(function()
         while true do
-            if autoBuyWeaponEnabled and not buyingWeapon and gunShopBuyRemote then
+            if autoBuyWeaponListEnabled and not buyingWeapon and gunShopBuyRemote then
                 local minPrice = tonumber(eco.buyWeaponMin) or 0
                 local money = scanMoneyOnly()
                 local okToBuy = (money > 0) and (minPrice <= 0 or money >= minPrice)
@@ -4801,7 +4789,7 @@ task.spawn(function()
                     if #toBuy > 0 then
                         buyingWeapon = true
                         for _, w in ipairs(toBuy) do
-                            if not autoBuyWeaponEnabled then break end
+                            if not autoBuyWeaponListEnabled then break end
                             pcall(function()
                                 gunShopBuyRemote:FireServer(w.id)
                             end)
@@ -4818,7 +4806,7 @@ task.spawn(function()
     end)
 
     -- ============================================================
-    -- AUTO BUY TRAINING (remote AfkUpgrade)
+    -- AUTO BUY TRAINING (remote AfkUpgrade) — kunci mati
     -- ============================================================
     local autoBuyTrainingEnabled = false
     local trainingFired = false
