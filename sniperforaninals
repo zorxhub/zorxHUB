@@ -4653,7 +4653,7 @@ task.spawn(function()
 end)
 
 --============================================================
--- IMPLEMENTASI HOOK (AUTO-OFF SETELAH BELI)
+-- IMPLEMENTASI HOOK (FIX TOTAL: STUCK & TP 3 DETIK)
 --============================================================
 task.spawn(function()
     local Players   = game:GetService("Players")
@@ -4743,17 +4743,13 @@ task.spawn(function()
     FeatureHooks.autoUpgradeBaseMin    = FeatureHooks.autoUpgradeBaseMin    or {}
 
     -- ============================================================
-    -- AUTO BUY WEAPON LIST (AUTO-OFF SETELAH BELI)
+    -- AUTO BUY WEAPON LIST (FIX STUCK & TP 3 DETIK)
     -- ============================================================
     local autoBuyWeaponListEnabled = false
+    local isProcessing = false
 
     FeatureHooks.autoBuyWeaponList.on = function()
-        if not eco.buyWeaponMin or eco.buyWeaponMin <= 0 then
-            warn("[Auto Buy Weapon] Gagal ON! Isi kotak 'Minimum' terlebih dahulu.")
-            uiOnlyToggles.autoBuyWeaponList = false 
-            callFeatureHook("autoBuyWeaponList", "off")
-            return
-        end
+        -- Tidak ada validasi aneh-aneh di sini. ON = ON.
         autoBuyWeaponListEnabled = true
     end
     
@@ -4763,36 +4759,66 @@ task.spawn(function()
 
     task.spawn(function()
         while true do
-            if autoBuyWeaponListEnabled and gunShopBuyRemote then
-                local minPrice = tonumber(eco.buyWeaponMin) or 0
-                local money = scanMoneyOnly()
+            if autoBuyWeaponListEnabled and gunShopBuyRemote and not isProcessing then
                 
-                if money > 0 and money >= minPrice then
-                    local toBuy = {}
-                    for name, isSel in pairs(eco.weapons) do
-                        if isSel then
-                            local id = weaponNameToID(name)
-                            if id then table.insert(toBuy, { id = id, name = name }) end
+                -- Cek syarat (harus punya Minimum & List)
+                if not eco.buyWeaponMin or eco.buyWeaponMin <= 0 then
+                    -- Biarkan toggle nyala, cuma kasih warning 1x di console
+                    task.wait(2) 
+                else
+                    local minPrice = tonumber(eco.buyWeaponMin) or 0
+                    local money = scanMoneyOnly()
+                    
+                    if money > 0 and money >= minPrice then
+                        local toBuy = {}
+                        for name, isSel in pairs(eco.weapons) do
+                            if isSel then
+                                local id = weaponNameToID(name)
+                                if id then table.insert(toBuy, { id = id, name = name }) end
+                            end
                         end
-                    end
 
-                    if #toBuy > 0 then
-                        print(("[Economy] Membeli weapon @ %s..."):format(formatShort(money)))
-                        
-                        for _, w in ipairs(toBuy) do
-                            if not autoBuyWeaponListEnabled then break end
-                            pcall(function()
-                                gunShopBuyRemote:FireServer(w.id)
-                            end)
-                            print(("[Economy] -> Menembak: %s"):format(w.name))
-                            task.wait(1.5)
+                        if #toBuy > 0 then
+                            isProcessing = true -- Kunci biar ga tumpang tindih
+                            
+                            -- 1. Simpan posisi AFK
+                            local char = plr.Character
+                            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                            local oldCFrame = hrp and hrp.CFrame
+
+                            -- 2. TP ke Toko
+                            if hrp then
+                                print("[Economy] Uang cukup! TP ke Toko...")
+                                hrp.CFrame = CFrame.new(-63.68, 4.00, -8.41)
+                                task.wait(0.5) -- Kasih waktu server load
+                            end
+                            
+                            -- 3. Tembak Remote
+                            for _, w in ipairs(toBuy) do
+                                if not autoBuyWeaponListEnabled then break end
+                                pcall(function()
+                                    gunShopBuyRemote:FireServer(w.id)
+                                end)
+                                print(("[Economy] -> Menembak: %s"):format(w.name))
+                                task.wait(1.5) -- Jeda per senjata
+                            end
+                            
+                            -- 4. Auto-Off
+                            autoBuyWeaponListEnabled = false
+                            uiOnlyToggles.autoBuyWeaponList = false
+                            callFeatureHook("autoBuyWeaponList", "off")
+                            
+                            -- 5. Tunggu 3 detik di toko, lalu balik ke AFK
+                            print("[Economy] Beli sukses. Menunggu 3 detik...")
+                            task.wait(3) 
+                            
+                            if hrp and oldCFrame and plr.Character then
+                                hrp.CFrame = oldCFrame
+                                print("[Economy] Kembali ke AFK.")
+                            end
+
+                            isProcessing = false
                         end
-                        
-                        -- === AUTO-OFF SETELAH BELI ===
-                        autoBuyWeaponListEnabled = false
-                        uiOnlyToggles.autoBuyWeaponList = false
-                        callFeatureHook("autoBuyWeaponList", "off")
-                        print("[Economy] Pembelian selesai. Auto Buy otomatis OFF.")
                     end
                 end
             end
