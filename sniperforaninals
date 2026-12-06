@@ -4652,9 +4652,9 @@ task.spawn(function()
         createUiOnlyToggle("Auto Upgrade Base", "Hook terpisah - aksi game belum diisi", nextOrder(), "autoUpgradeBase")
         createMinimumTextCard("Minimum Harga", "Ketik minimum harga", nextOrder(), "autoUpgradeBaseMin")
 
-        -- Auto Train X2 Boost (toggle ON/OFF)
+        -- Auto Train X2 Boost
         createUiOnlySectionLabel("Auto Train X2 Boost", nextOrder())
-        createUiOnlyToggle("Auto Train X2 Boost", "TP ke Dummy + Auto Fire AfkBoost", nextOrder(), "autoTrainX2Boost")
+        createUiOnlyToggle("Auto Train X2 Boost", "TP ke Dummy + Auto Fire AfkBoost (Auto-Off)", nextOrder(), "autoTrainX2Boost")
 
         -- Fitur lama lain
         for _, item in ipairs({
@@ -4906,9 +4906,7 @@ task.spawn(function()
     end)
 
     -- ============================================================
-    -- AUTO TRAIN X2 BOOST
-    --   ON  -> TP ke Dummy + loop FireServer(AfkBoost) 20x/detik
-    --   OFF -> stop loop + stop TP
+    -- AUTO TRAIN X2 BOOST (Auto-Off)
     -- ============================================================
     local autoTrainX2Enabled = false
 
@@ -4931,7 +4929,7 @@ task.spawn(function()
 
     local function doTpToDummy()
         local ok = false
-        for _ = 1, 60 do -- max 30 detik
+        for _ = 1, 60 do
             if not autoTrainX2Enabled then return end
             local pos = findDummyPos()
             if pos then
@@ -4958,24 +4956,29 @@ task.spawn(function()
     FeatureHooks.autoTrainX2Boost.on = function()
         autoTrainX2Enabled = true
 
-        -- 1) TP ke Dummy (task terpisah)
+        -- 1) TP ke Dummy
         task.spawn(function()
             doTpToDummy()
         end)
 
-        -- 2) Loop FireServer AfkBoost 20x/detik
+        -- 2) Tembak AfkBoost beberapa kali lalu AUTO-OFF
         task.spawn(function()
-            while autoTrainX2Enabled do
+            print("[AutoTrainX2] ON - Menembak AfkBoost...")
+            for _ = 1, 10 do -- Tembak 10 kali (sekitar 1 detik)
+                if not autoTrainX2Enabled then break end
                 if afkBoostRemote then
                     pcall(function() afkBoostRemote:FireServer() end)
-                else
-                    -- coba ambil ulang kalau belum ada
-                    local r = RS:FindFirstChild("Remotes")
-                    if r then afkBoostRemote = r:FindFirstChild("AfkBoost") end
                 end
-                task.wait(0.05)
+                task.wait(0.1)
             end
-            print("[AutoTrainX2] Loop AfkBoost berhenti (OFF).")
+            
+            -- Auto-Off
+            if autoTrainX2Enabled then
+                autoTrainX2Enabled = false
+                uiOnlyToggles.autoTrainX2Boost = false -- Matikan visual toggle di UI
+                callFeatureHook("autoTrainX2Boost", "off") -- Panggil fungsi off
+                print("[AutoTrainX2] Selesai tembak. Toggle otomatis OFF.")
+            end
         end)
     end
 
