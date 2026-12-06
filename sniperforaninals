@@ -4653,7 +4653,7 @@ task.spawn(function()
 end)
 
 --============================================================
--- IMPLEMENTASI HOOK (FIX TOTAL: STUCK & TP 3 DETIK)
+-- IMPLEMENTASI HOOK (TP + TEMBAK 3x BARENGAN -> TUNGGU 3 DETIK -> BALIK)
 --============================================================
 task.spawn(function()
     local Players   = game:GetService("Players")
@@ -4743,13 +4743,12 @@ task.spawn(function()
     FeatureHooks.autoUpgradeBaseMin    = FeatureHooks.autoUpgradeBaseMin    or {}
 
     -- ============================================================
-    -- AUTO BUY WEAPON LIST (FIX STUCK & TP 3 DETIK)
+    -- AUTO BUY WEAPON LIST (TP + TEMBAK 3x BARENGAN -> 3 DETIK -> BALIK)
     -- ============================================================
     local autoBuyWeaponListEnabled = false
     local isProcessing = false
 
     FeatureHooks.autoBuyWeaponList.on = function()
-        -- Tidak ada validasi aneh-aneh di sini. ON = ON.
         autoBuyWeaponListEnabled = true
     end
     
@@ -4760,12 +4759,7 @@ task.spawn(function()
     task.spawn(function()
         while true do
             if autoBuyWeaponListEnabled and gunShopBuyRemote and not isProcessing then
-                
-                -- Cek syarat (harus punya Minimum & List)
-                if not eco.buyWeaponMin or eco.buyWeaponMin <= 0 then
-                    -- Biarkan toggle nyala, cuma kasih warning 1x di console
-                    task.wait(2) 
-                else
+                if eco.buyWeaponMin and eco.buyWeaponMin > 0 then
                     local minPrice = tonumber(eco.buyWeaponMin) or 0
                     local money = scanMoneyOnly()
                     
@@ -4779,39 +4773,39 @@ task.spawn(function()
                         end
 
                         if #toBuy > 0 then
-                            isProcessing = true -- Kunci biar ga tumpang tindih
+                            isProcessing = true
                             
-                            -- 1. Simpan posisi AFK
                             local char = plr.Character
                             local hrp = char and char:FindFirstChild("HumanoidRootPart")
                             local oldCFrame = hrp and hrp.CFrame
 
-                            -- 2. TP ke Toko
+                            -- LANGKAH 1 & 2: TP BARENGAN TEMBAK REMOTE 3x
                             if hrp then
-                                print("[Economy] Uang cukup! TP ke Toko...")
+                                print("[Economy] Uang cukup! TP ke Toko & Tembak Remote 3x...")
                                 hrp.CFrame = CFrame.new(-63.68, 4.00, -8.41)
-                                task.wait(0.5) -- Kasih waktu server load
                             end
                             
-                            -- 3. Tembak Remote
                             for _, w in ipairs(toBuy) do
                                 if not autoBuyWeaponListEnabled then break end
-                                pcall(function()
-                                    gunShopBuyRemote:FireServer(w.id)
-                                end)
-                                print(("[Economy] -> Menembak: %s"):format(w.name))
-                                task.wait(1.5) -- Jeda per senjata
+                                for i = 1, 3 do
+                                    pcall(function()
+                                        gunShopBuyRemote:FireServer(w.id)
+                                    end)
+                                    print(("[Economy] -> Menembak: %s (x%d)"):format(w.name, i))
+                                    task.wait(0.1) -- Jeda kecil biar nggak kena rate-limit parah
+                                end
                             end
                             
-                            -- 4. Auto-Off
+                            -- LANGKAH 3: TUNGGU 3 DETIK
+                            print("[Economy] Menunggu 3 detik di toko...")
+                            task.wait(3)
+                            
+                            -- LANGKAH 4: MATIKAN TOGGLE (Auto-Off Natural)
                             autoBuyWeaponListEnabled = false
                             uiOnlyToggles.autoBuyWeaponList = false
-                            callFeatureHook("autoBuyWeaponList", "off")
+                            print("[Economy] Pembelian selesai. Auto Buy otomatis OFF.")
                             
-                            -- 5. Tunggu 3 detik di toko, lalu balik ke AFK
-                            print("[Economy] Beli sukses. Menunggu 3 detik...")
-                            task.wait(3) 
-                            
+                            -- LANGKAH 5: KEMBALI KE POSISI AWAL
                             if hrp and oldCFrame and plr.Character then
                                 hrp.CFrame = oldCFrame
                                 print("[Economy] Kembali ke AFK.")
