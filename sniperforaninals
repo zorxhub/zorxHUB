@@ -4316,6 +4316,36 @@ task.spawn(function()
     local popupsToClean = {}
 
     -- ============================================================
+    -- UTIL PARSE/FORMAT UANG (dipakai di dalam kartu minimum)
+    -- ============================================================
+    local function parseMoneyStr(text)
+        if not text then return 0 end
+        text = string.lower(tostring(text)):gsub("%s+", "")
+        if text == "" then return 0 end
+        local num = tonumber(text:match("([%d%.]+)"))
+        if not num then return 0 end
+        if text:find("k")  then return num * 1e3
+        elseif text:find("m")  then return num * 1e6
+        elseif text:find("b")  then return num * 1e9
+        elseif text:find("t")  then return num * 1e12
+        elseif text:find("qa") then return num * 1e15
+        elseif text:find("qi") then return num * 1e18
+        elseif text:find("sx") then return num * 1e21
+        else return num end
+    end
+
+    local function formatShortStr(n)
+        if not n or n == 0 then return "0" end
+        if n >= 1e18 then return string.format("%.2fQi", n / 1e18)
+        elseif n >= 1e15 then return string.format("%.2fQa", n / 1e15)
+        elseif n >= 1e12 then return string.format("%.2fT",  n / 1e12)
+        elseif n >= 1e9  then return string.format("%.2fB",  n / 1e9)
+        elseif n >= 1e6  then return string.format("%.2fM",  n / 1e6)
+        elseif n >= 1e3  then return string.format("%.2fK",  n / 1e3)
+        else return tostring(math.floor(n)) end
+    end
+
+    -- ============================================================
     -- DROPDOWN POPUP ALA "SELECT ZONE" (multi-pilih, ada item "None")
     -- ============================================================
     local function createSelectZoneStyleDropdown(title, description, order, stateKey, options, selected)
@@ -4498,9 +4528,7 @@ task.spawn(function()
     end
 
     -- ============================================================
-    -- KARTU TEKS "MINIMUM" (ketik angka, ID card sendiri)
-    -- ⚠️ TIDAK DIUBAH sama sekali dari aslinya.
-    -- Fix K/M/B/T/Qa/Qi ditangani BELAKANGAN lewat proxy di blok hook.
+    -- KARTU TEKS "MINIMUM" — SUDAH DI-FIX: MENERIMA K/M/B/T/Qa/Qi/Sx
     -- ============================================================
     local function createMinimumTextCard(title, description, order, stateKey)
         local card = Instance.new("Frame")
@@ -4545,8 +4573,8 @@ task.spawn(function()
         box.Position = UDim2.new(1, -135, 0.5, -12)
         box.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
         box.BorderSizePixel = 0
-        box.Text = (eco[stateKey] ~= nil) and tostring(eco[stateKey]) or ""
-        box.PlaceholderText = "Ketik minimum"
+        box.Text = (eco[stateKey] ~= nil) and formatShortStr(eco[stateKey]) or ""
+        box.PlaceholderText = "cth: 5K / 1.5M / 2Qi"
         box.PlaceholderColor3 = Colors.SubText
         box.TextColor3 = Colors.Text
         box.Font = Enum.Font.Gotham
@@ -4555,13 +4583,26 @@ task.spawn(function()
         box.Parent = card
         Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
 
+        -- ================================================
+        -- FIX: hanya buang karakter yang benar-benar tidak valid.
+        -- Huruf k/m/b/t/q/a/i/s/x (dan kapital) DIPERTAHANKAN.
+        -- ================================================
         local cleaning = false
         box:GetPropertyChangedSignal("Text"):Connect(function()
             if cleaning then return end
-            local clean = (box.Text:gsub("[^%d%.]", ""))
+            local raw = box.Text or ""
+            -- Buang semua kecuali digit, titik, dan huruf suffix
+            local clean = raw:gsub("[^%d%.kmbtqaisxKMBTQAISX]", "")
+            -- Rapikan: hanya boleh 1 titik
             local dot = clean:find(".", 1, true)
             if dot then
                 clean = clean:sub(1, dot) .. (clean:sub(dot + 1):gsub("%.", ""))
+            end
+            -- Batasi panjang suffix: max 2 huruf di belakang angka
+            -- (q + a / q + i / s + x), jadi kalau user ketik lebih, buang sisa
+            local suffix = clean:match("[kmbtqaisxKMBTQAISX]+$") or ""
+            if #suffix > 2 then
+                clean = clean:sub(1, #clean - (#suffix - 2))
             end
             if clean ~= box.Text then
                 cleaning = true
@@ -4570,10 +4611,18 @@ task.spawn(function()
             end
         end)
 
+        -- ================================================
+        -- FIX: parse format K/M/B/T/Qa/Qi/Sx saat selesai ngetik
+        -- ================================================
         box.FocusLost:Connect(function()
-            local value = tonumber(box.Text)
-            eco[stateKey] = value
-            callFeatureHook(stateKey, "input", value)
+            local value = parseMoneyStr(box.Text)
+            eco[stateKey] = (value > 0) and value or nil
+            if value > 0 then
+                cleaning = true
+                box.Text = formatShortStr(value)   -- tampilkan versi rapi
+                cleaning = false
+            end
+            callFeatureHook(stateKey, "input", eco[stateKey])
         end)
     end
 
@@ -4619,22 +4668,11 @@ task.spawn(function()
     end
 
     createSidebarButton("Economy", 2, "112245774650566", loadEconomyPanel)
-
-    -- ============================================================
-    -- FIX INPUT K/M/B/T/Qa/Qi — dipasang SETELAH kartu dibuat
-    -- (Tidak menyentuh Tab Economy, hanya memasang listener tambahan)
-    -- ============================================================
-    -- Daftarkan mapping stateKey → field eco
-    _G.ZorxEconomyInputFix = _G.ZorxEconomyInputFix or {}
-    for _, key in ipairs({ "buyWeaponMin", "autoBuyTrainingMin", "autoUpgradeBaseMin" }) do
-        _G.ZorxEconomyInputFix[key] = true
-    end
 end)
 
 --============================================================
 -- IMPLEMENTASI HOOK ECONOMY
 -- (Auto Buy Weapon, Auto Buy Training, Auto Upgrade Base)
--- + FIX INPUT K/M/B/T/Qa/Qi
 -- Tempel SETELAH blok Tab Economy di atas.
 --============================================================
 task.spawn(function()
@@ -4662,13 +4700,13 @@ task.spawn(function()
     end
 
     local function formatShort(n)
-        if n == 0 then return "0" end
+        if not n or n == 0 then return "0" end
         if n >= 1e18 then return string.format("%.2fQi", n / 1e18)
         elseif n >= 1e15 then return string.format("%.2fQa", n / 1e15)
-        elseif n >= 1e12 then return string.format("%.2fT", n / 1e12)
-        elseif n >= 1e9 then return string.format("%.2fB", n / 1e9)
-        elseif n >= 1e6 then return string.format("%.2fM", n / 1e6)
-        elseif n >= 1e3 then return string.format("%.2fK", n / 1e3)
+        elseif n >= 1e12 then return string.format("%.2fT",  n / 1e12)
+        elseif n >= 1e9  then return string.format("%.2fB",  n / 1e9)
+        elseif n >= 1e6  then return string.format("%.2fM",  n / 1e6)
+        elseif n >= 1e3  then return string.format("%.2fK",  n / 1e3)
         else return tostring(math.floor(n)) end
     end
 
@@ -4730,140 +4768,6 @@ task.spawn(function()
     FeatureHooks.buyWeaponMin        = FeatureHooks.buyWeaponMin        or {}
     FeatureHooks.autoBuyTrainingMin  = FeatureHooks.autoBuyTrainingMin  or {}
     FeatureHooks.autoUpgradeBaseMin  = FeatureHooks.autoUpgradeBaseMin  or {}
-
-    -- ============================================================
-    -- FIX INPUT K/M/B/T/Qa/Qi
-    -- Pasang listener tambahan di setiap TextBox bernama "MinimumBox"
-    -- yang ada di Scroll (konten tab Economy).
-    --
-    -- Cara kerja:
-    --  - Listener asli di createMinimumTextCard MENGHAPUS huruf
-    --    (hanya izinkan [0-9.]). Untuk mencegah itu, kita pasang
-    --    listener GetPropertyChangedSignal kedua yang merekonstruksi
-    --    teks mentah dari riwayat ketikan user.
-    --  - Karena dua listener tidak bisa "membatalkan" satu sama lain,
-    --    kita gunakan pendekatan "shadow buffer": tangkap raw text
-    --    lewat UserInputService, lalu set box.Text ke raw text sebelum
-    --    listener asli sempat jalan (mereka jalan di frame yang sama,
-    --    tapi urutan connect: asli dulu, kita belakangan).
-    --  - Solusi paling andal: override box.Text dengan raw buffer
-    --    SETELAH listener asli selesai. Gunakan task.defer supaya
-    --    dijalankan setelah kedua listener sinkron.
-    -- ============================================================
-    local ALLOWED_RAW = "[^%d%.kmbtqaisxKMBTQAISX]"
-    local INPUT_KEYS  = { "buyWeaponMin", "autoBuyTrainingMin", "autoUpgradeBaseMin" }
-
-    local function attachRawInputFix(box, stateKey)
-        if box:GetAttribute("RawFixAttached") then return end
-        box:SetAttribute("RawFixAttached", true)
-
-        local rawBuffer = box.Text or ""
-        local internalSet = false
-
-        -- Tangkap perubahan user (ketikan)
-        box:GetPropertyChangedSignal("Text"):Connect(function()
-            if internalSet then return end
-            local current = box.Text or ""
-            -- Ambil hanya karakter yang valid
-            local cleaned = current:gsub(ALLOWED_RAW, "")
-            -- Rekonstruksi raw: kalau cleaned lebih pendek dari current,
-            -- berarti listener asli sudah menghapus huruf. Kita tidak bisa
-            -- tahu apa yang dihapus — jadi pakai buffer terakhir + delta.
-            -- Trik: listener asli akan set box.Text ke digit-only.
-            -- Jadi kalau current == digits-only (tidak ada huruf),
-            -- kita asumsikan user baru saja mengetik huruf; masukkan huruf
-            -- terakhir dari buffer history tidak mungkin.
-            --
-            -- Pendekatan praktis: cegah listener asli dengan cara
-            -- men-SET ULANG box.Text ke nilai berisi huruf setelah
-            -- frame berikutnya. Tapi karena kita tidak tahu huruf apa
-            -- yang dihapus, kita rekam lewat UserInputService.
-            --
-            -- Untuk kesederhanaan, kita cegah penghapusan dengan cara
-            -- meng-override properti Text: tidak bisa di Roblox.
-            --
-            -- Solusi final: pakai `box:GetPropertyChangedSignal` kita
-            -- yang connect SETELAH listener asli, dan jika Text hanya
-            -- berisi digit padahal rawBuffer punya huruf, restore.
-            if current ~= rawBuffer then
-                if current:match("^[%d%.]*$") and rawBuffer ~= "" then
-                    -- listener asli baru saja menghapus huruf; restore rawBuffer
-                    internalSet = true
-                    box.Text = rawBuffer
-                    internalSet = false
-                else
-                    rawBuffer = current
-                end
-            end
-        end)
-
-        -- Rekam ketikan mentah lewat UserInputService supaya kita tahu
-        -- karakter apa yang baru diketik user (termasuk huruf k/m/b/dst).
-        local UserInputService = game:GetService("UserInputService")
-        UserInputService.InputBegan:Connect(function(input, gp)
-            if gp then return end
-            if not box:IsFocused() then return end
-            if input.KeyCode == Enum.KeyCode.Backspace then
-                rawBuffer = rawBuffer:sub(1, -2)
-            end
-        end)
-        UserInputService.InputChanged:Connect(function(input, gp)
-            if gp then return end
-            if not box:IsFocused() then return end
-            if input.UserInputType == Enum.UserInputType.Keyboard then
-                local char = input.KeyCode and input.KeyCode.Name
-                -- Untuk huruf/angka, KeyCode.Name = "K", "M", "1", dst.
-                if char and #char == 1 then
-                    local c = char:lower()
-                    if c:match("%d") or c == "." or c:match("[kmbtqaisx]") then
-                        rawBuffer = rawBuffer .. c
-                    end
-                elseif input.KeyCode == Enum.KeyCode.Space then
-                    -- abaikan
-                end
-            end
-        end)
-
-        -- Fallback: saat FocusLost, parse dan simpan
-        box.FocusLost:Connect(function()
-            local value = parseMoney(rawBuffer)
-            eco[stateKey] = value > 0 and value or nil
-            if value > 0 then
-                internalSet = true
-                box.Text = formatShort(value)
-                rawBuffer = box.Text
-                internalSet = false
-            end
-        end)
-    end
-
-    -- Pasang fix ke semua MinimumBox yang ada di Scroll saat ini & nanti
-    local function applyFixToAll()
-        local Scroll = _G.Scroll or Scroll
-        if not Scroll then return end
-        for _, obj in ipairs(Scroll:GetDescendants()) do
-            if obj:IsA("TextBox") and obj.Name == "MinimumBox" then
-                local card = obj.Parent
-                if card then
-                    local stateKey = nil
-                    if card.Name == "Input_buyWeaponMin" then stateKey = "buyWeaponMin"
-                    elseif card.Name == "Input_autoBuyTrainingMin" then stateKey = "autoBuyTrainingMin"
-                    elseif card.Name == "Input_autoUpgradeBaseMin" then stateKey = "autoUpgradeBaseMin"
-                    end
-                    if stateKey then
-                        attachRawInputFix(obj, stateKey)
-                    end
-                end
-            end
-        end
-    end
-
-    task.spawn(function()
-        while true do
-            applyFixToAll()
-            task.wait(0.5)
-        end
-    end)
 
     -- ============================================================
     -- AUTO BUY WEAPON
