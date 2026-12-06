@@ -3540,6 +3540,9 @@ print("ZORX Hub - FULL FIX Loaded!")
 -- ============================================================
 -- AUTO SNIPE FINAL v19 (INFINITY LOOP + ANTI-BAN + ANTI-MACET)
 -- ============================================================
+-- Dibungkus fungsi supaya local-nya tidak menghabiskan batas 200 local milik hub
+local function InstallSnipe()
+
 local SR_Services = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local LocalPlayer = game.Players.LocalPlayer
@@ -3770,9 +3773,10 @@ local function connectSpawn()
     SNIPE.connectedSpawn = R.spawn
     SNIPE.spawnConn = R.spawn.OnClientEvent:Connect(function(...)
         if not SNIPE.active then return end
+        local args = table.pack(...)
         local ok, err = pcall(function()
-            for _, arg in ipairs({...}) do
-                extractAnimals(arg, 0)
+            for i = 1, args.n do
+                extractAnimals(args[i], 0)
             end
         end)
         if not ok then warn("[SNIPE] Error baca spawn:", err) end
@@ -4284,3 +4288,6 @@ end
 -- Daftarkan tombol Sniper
 createSidebarButton("Sniper", 1, "76551269066313", loadSniperPanel)
 print("[SNIPE] ✅ v19 Infinity Loop Mode Active!")
+
+end -- InstallSnipe
+InstallSnipe()
