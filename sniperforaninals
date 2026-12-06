@@ -4261,9 +4261,6 @@ InstallSnipe()
 --============================================================
 -- TAB "ZorxMISC" - PASANG PALING BAWAH SCRIPT
 -- (tempel SETELAH baris createSidebarButton("Sniper", ...))
---
--- Tab BARU di sidebar hub yang sudah ada, tepat di bawah tab Sniper.
--- Tidak membuat UI baru dan tidak mengubah tab Misc yang lama.
 --============================================================
 task.spawn(function()
     if not (clearContent and createSidebarButton and createUiOnlySectionLabel
@@ -4297,57 +4294,73 @@ task.spawn(function()
     end
 
     -- ============================================================
-    -- AUTO TP KE DUMMY LU SENDIRI (dipicu dari Auto Train X2 Boost ON/OFF)
+    -- AUTO TRAIN X2 BOOST: FireServer AfkBoost + Auto TP ke Dummy Sendiri
     -- ============================================================
+    local x2BoostRunning = false
+
     FeatureHooks.autoTrainX2Boost.on = function()
-        local plr = game:GetService("Players").LocalPlayer
-        local char = plr.Character or plr.CharacterAdded:Wait()
-        local hrp = char:WaitForChild("HumanoidRootPart")
-        local Workspace = game:GetService("Workspace")
+        if x2BoostRunning then return end
+        x2BoostRunning = true
 
-        -- === OTOMATIS AMBIL ID LU SENDIRI ===
-        local targetUserId = tostring(plr.UserId)
-        print("[TP] Mencari AFK Station untuk ID lu: " .. targetUserId)
+        -- === 1) FIRE REMOTE AfkBoost ===
+        task.spawn(function()
+            local RS = game:GetService("ReplicatedStorage")
+            local ok, err = pcall(function()
+                RS:WaitForChild("Remotes"):WaitForChild("AfkBoost"):FireServer()
+            end)
+            if not ok then warn("[X2Boost] FireServer gagal: " .. tostring(err)) end
+        end)
 
-        local afkFolder = Workspace:FindFirstChild("AfkStations")
-        local targetPos = nil
+        -- === 2) AUTO TP KE DUMMY LU SENDIRI ===
+        task.spawn(function()
+            local plr = game:GetService("Players").LocalPlayer
+            local char = plr.Character or plr.CharacterAdded:Wait()
+            local hrp = char:WaitForChild("HumanoidRootPart")
+            local Workspace = game:GetService("Workspace")
 
-        if afkFolder then
-            local station = afkFolder:FindFirstChild(targetUserId)
-            if station then
-                local mannequin = station:FindFirstChild("Mannequin")
-                if mannequin then
-                    local dummy = mannequin:FindFirstChild("Dummy")
-                    if dummy then
-                        if dummy:IsA("BasePart") then
-                            targetPos = dummy.Position
-                        elseif dummy:IsA("Model") then
-                            local root = dummy.PrimaryPart
-                                or dummy:FindFirstChild("HumanoidRootPart")
-                                or dummy:FindFirstChildWhichIsA("BasePart")
-                            if root then targetPos = root.Position end
+            local targetUserId = tostring(plr.UserId)
+            print("[TP] Mencari AFK Station untuk ID lu: " .. targetUserId)
+
+            local afkFolder = Workspace:FindFirstChild("AfkStations")
+            local targetPos = nil
+
+            if afkFolder then
+                local station = afkFolder:FindFirstChild(targetUserId)
+                if station then
+                    local mannequin = station:FindFirstChild("Mannequin")
+                    if mannequin then
+                        local dummy = mannequin:FindFirstChild("Dummy")
+                        if dummy then
+                            if dummy:IsA("BasePart") then
+                                targetPos = dummy.Position
+                            elseif dummy:IsA("Model") then
+                                local root = dummy.PrimaryPart
+                                    or dummy:FindFirstChild("HumanoidRootPart")
+                                    or dummy:FindFirstChildWhichIsA("BasePart")
+                                if root then targetPos = root.Position end
+                            end
                         end
                     end
                 end
             end
-        end
 
-        if targetPos then
-            print("[TP] Ketemu Dummy milik lu!")
-            local finalPos = targetPos + Vector3.new(0, 3, 0)
-            hrp.CFrame = CFrame.new(finalPos)
-            task.wait(0.1)
-            hrp.CFrame = CFrame.new(finalPos)
-            hrp.Velocity = Vector3.new(0, 0, 0)
-            print("[TP] Sukses pindah ke Dummy lu!")
-        else
-            warn("[TP] Gagal! Lu belum AFK atau dummy lu belum muncul di server ini.")
-            warn("Coba duduk di AFK Station dulu, baru execute script ini.")
-        end
+            if targetPos then
+                print("[TP] Ketemu Dummy milik lu!")
+                local finalPos = targetPos + Vector3.new(0, 3, 0)
+                hrp.CFrame = CFrame.new(finalPos)
+                task.wait(0.1)
+                hrp.CFrame = CFrame.new(finalPos)
+                hrp.Velocity = Vector3.new(0, 0, 0)
+                print("[TP] Sukses pindah ke Dummy lu!")
+            else
+                warn("[TP] Gagal! Lu belum AFK atau dummy lu belum muncul di server ini.")
+            end
+        end)
     end
 
     FeatureHooks.autoTrainX2Boost.off = function()
-        print("[TP] Auto Train X2 Boost OFF.")
+        x2BoostRunning = false
+        print("[X2Boost] Auto Train X2 Boost OFF.")
     end
 
     -- ============================================================
