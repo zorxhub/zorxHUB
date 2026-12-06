@@ -4653,7 +4653,7 @@ task.spawn(function()
 end)
 
 --============================================================
--- IMPLEMENTASI HOOK (TP + TEMBAK 5x BARENGAN -> 3 DETIK -> BALIK)
+-- IMPLEMENTASI HOOK (Auto Upgrade Base Diperbaiki)
 --============================================================
 task.spawn(function()
     local Players   = game:GetService("Players")
@@ -4779,7 +4779,7 @@ task.spawn(function()
                             local hrp = char and char:FindFirstChild("HumanoidRootPart")
                             local oldCFrame = hrp and hrp.CFrame
 
-                            -- LANGKAH 1: TP BARENGAN TEMBAK REMOTE 5x
+                            -- TP BARENGAN TEMBAK REMOTE 5x
                             if hrp then
                                 print("[Economy] Uang cukup! TP ke Toko & Tembak Remote 5x...")
                                 hrp.CFrame = CFrame.new(-63.68, 4.00, -8.41)
@@ -4792,20 +4792,17 @@ task.spawn(function()
                                         gunShopBuyRemote:FireServer(w.id)
                                     end)
                                     print(("[Economy] -> Menembak: %s (x%d)"):format(w.name, i))
-                                    task.wait(0.1) -- Jeda kecil biar server nggak nge-lag
+                                    task.wait(0.1)
                                 end
                             end
                             
-                            -- LANGKAH 2: TUNGGU 3 DETIK DI TOKO
                             print("[Economy] Menunggu 3 detik di toko...")
                             task.wait(3)
                             
-                            -- LANGKAH 3: MATIKAN TOGGLE (Auto-Off Natural)
                             autoBuyWeaponListEnabled = false
                             uiOnlyToggles.autoBuyWeaponList = false
                             print("[Economy] Pembelian selesai. Auto Buy otomatis OFF.")
                             
-                            -- LANGKAH 4: KEMBALI KE POSISI AWAL
                             if hrp and oldCFrame and plr.Character then
                                 hrp.CFrame = oldCFrame
                                 print("[Economy] Kembali ke AFK.")
@@ -4857,7 +4854,7 @@ task.spawn(function()
     end)
 
     -- ============================================================
-    -- AUTO UPGRADE BASE
+    -- AUTO UPGRADE BASE (FIX: Tanpa Kunci Mati, Langsung Tembak)
     -- ============================================================
     local autoUpgradeBaseEnabled = false
     local baseUpgradeFired = false
@@ -4865,37 +4862,25 @@ task.spawn(function()
     FeatureHooks.autoUpgradeBase.on = function()
         autoUpgradeBaseEnabled = true
         baseUpgradeFired = false
-        local t = tonumber(eco.autoUpgradeBaseMin) or 0
-        local money = scanMoneyOnly()
-        if t > 0 and t <= money then
-            baseUpgradeFired = true
-            warn("[Economy] Auto Upgrade Base: target harus > uang (" .. formatShort(money) .. ")")
-        end
     end
     FeatureHooks.autoUpgradeBase.off = function()
         autoUpgradeBaseEnabled = false
     end
 
-    FeatureHooks.autoUpgradeBaseMin.input = function(value)
+    FeatureHooks.autoUpgradeBaseMin.input = function(_)
         baseUpgradeFired = false
-        local t = tonumber(value) or 0
-        local money = scanMoneyOnly()
-        if t > 0 and t <= money then
-            baseUpgradeFired = true
-            warn("[Economy] Auto Upgrade Base: target harus > uang (" .. formatShort(money) .. ")")
-        end
     end
 
     task.spawn(function()
         while true do
             if autoUpgradeBaseEnabled and not baseUpgradeFired and farmUpgradeRemote then
-                local target = tonumber(eco.autoUpgradeBaseMin) or 0
-                if target > 0 then
+                local minPrice = tonumber(eco.autoUpgradeBaseMin) or 0
+                if minPrice > 0 then
                     local money = scanMoneyOnly()
-                    if money >= target then
+                    if money >= minPrice then
                         pcall(function() farmUpgradeRemote:FireServer() end)
-                        print(("[Economy] Auto Upgrade Base tembak @ %s (target %s)")
-                            :format(formatShort(money), formatShort(target)))
+                        print(("[Economy] Auto Upgrade Base tembak @ %s (min %s)")
+                            :format(formatShort(money), formatShort(minPrice)))
                         baseUpgradeFired = true
                     end
                 end
