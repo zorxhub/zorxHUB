@@ -4263,7 +4263,6 @@ InstallSnipe()
 -- (tempel SETELAH baris createSidebarButton("Sniper", ...))
 --============================================================
 task.spawn(function()
-    -- ISI DAFTAR WEAPON DI SINI (nama persis seperti di game)
     local WEAPON_OPTIONS = {
         "Sidekick", "Bandit Six", "Thumper", "Prairie Lever", "Talon",
         "Bushwhacker", "Ridgeback", "Longhorn", "Riptide", "Glacier",
@@ -4278,7 +4277,7 @@ task.spawn(function()
         and uiOnlyToggles and uiOnlySelections
         and Scroll and PopupLayer and Colors and ThemeColors and ActiveTheme
         and RunService and callFeatureHook) then
-        warn("[Economy] Helper hub tidak ditemukan. Pasang kode ini paling bawah script hub, setelah tab Sniper.")
+        warn("[Economy] Helper hub tidak ditemukan.")
         return
     end
 
@@ -4319,9 +4318,6 @@ task.spawn(function()
 
     local popupsToClean = {}
 
-    -- ============================================================
-    -- UTIL PARSE/FORMAT UANG
-    -- ============================================================
     local function parseMoneyStr(text)
         if not text then return 0 end
         text = string.lower(tostring(text)):gsub("%s+", "")
@@ -4349,9 +4345,6 @@ task.spawn(function()
         else return tostring(math.floor(n)) end
     end
 
-    -- ============================================================
-    -- DROPDOWN POPUP ALA "SELECT ZONE"
-    -- ============================================================
     local function createSelectZoneStyleDropdown(title, description, order, stateKey, options, selected)
         local row = Instance.new("Frame")
         row.Name = "Dropdown_" .. stateKey
@@ -4531,9 +4524,6 @@ task.spawn(function()
         updateDisplay()
     end
 
-    -- ============================================================
-    -- KARTU TEKS "MINIMUM"
-    -- ============================================================
     local function createMinimumTextCard(title, description, order, stateKey)
         local card = Instance.new("Frame")
         card.Name = "Input_" .. stateKey
@@ -4619,9 +4609,6 @@ task.spawn(function()
         end)
     end
 
-    -- ============================================================
-    -- PANEL ECONOMY
-    -- ============================================================
     local function loadEconomyPanel()
         for _, p in ipairs(popupsToClean) do pcall(function() p:Destroy() end) end
         table.clear(popupsToClean)
@@ -4635,28 +4622,22 @@ task.spawn(function()
         end
 
         createUiOnlySectionLabel("Economy", nextOrder())
-
-        -- Auto Buy Weapon (Diubah namanya jadi Weapon List & Minimum)
         createUiOnlySectionLabel("Auto Buy Weapon", nextOrder())
         createSelectZoneStyleDropdown("Weapon List", "Pilih satu atau beberapa weapon", nextOrder(), "autoBuyWeapon", WEAPON_OPTIONS, eco.weapons)
         createMinimumTextCard("Minimum", "Wajib diisi sebelum ON", nextOrder(), "buyWeaponMin")
         createUiOnlyToggle("Auto Buy Weapon List", "Aktifkan untuk mulai beli weapon", nextOrder(), "autoBuyWeaponList")
 
-        -- Auto Buy Training
         createUiOnlySectionLabel("Auto Buy Training", nextOrder())
         createUiOnlyToggle("Auto Buy Training", "Hook terpisah - aksi game belum diisi", nextOrder(), "autoBuyTraining")
         createMinimumTextCard("Minimum Harga", "Ketik minimum harga", nextOrder(), "autoBuyTrainingMin")
 
-        -- Auto Upgrade Base
         createUiOnlySectionLabel("Auto Upgrade Base", nextOrder())
         createUiOnlyToggle("Auto Upgrade Base", "Hook terpisah - aksi game belum diisi", nextOrder(), "autoUpgradeBase")
         createMinimumTextCard("Minimum Harga", "Ketik minimum harga", nextOrder(), "autoUpgradeBaseMin")
 
-        -- Auto Train X2 Boost
         createUiOnlySectionLabel("Auto Train X2 Boost", nextOrder())
         createUiOnlyToggle("Auto Train X2 Boost", "TP ke Dummy + Auto Fire AfkBoost", nextOrder(), "autoTrainX2Boost")
 
-        -- Fitur lama lain
         for _, item in ipairs({
             { "Auto Equip Best Pet", "autoEquipBestPet" },
             { "Auto Sell All", "autoSellAll" },
@@ -4672,7 +4653,7 @@ task.spawn(function()
 end)
 
 --============================================================
--- IMPLEMENTASI HOOK ECONOMY (fungsi penuh)
+-- IMPLEMENTASI HOOK (AUTO-OFF SETELAH BELI)
 --============================================================
 task.spawn(function()
     local Players   = game:GetService("Players")
@@ -4681,9 +4662,6 @@ task.spawn(function()
     local plr       = Players.LocalPlayer
     local uid       = tostring(plr.UserId)
 
-    -- ============================================================
-    -- UTIL UANG
-    -- ============================================================
     local function parseMoney(text)
         if not text then return 0 end
         text = string.lower(tostring(text)):gsub("%s+", "")
@@ -4730,18 +4708,12 @@ task.spawn(function()
         return highest
     end
 
-    -- ============================================================
-    -- REMOTE
-    -- ============================================================
     local remotes = RS:WaitForChild("Remotes", 10)
     local gunShopBuyRemote  = remotes and remotes:WaitForChild("GunShopBuy", 10)
     local afkUpgradeRemote  = remotes and remotes:WaitForChild("AfkUpgrade", 10)
     local farmUpgradeRemote = remotes and remotes:WaitForChild("FarmUpgrade", 10)
     local afkBoostRemote    = remotes and remotes:WaitForChild("AfkBoost", 10)
 
-    -- ============================================================
-    -- WEAPON ORDER
-    -- ============================================================
     local WEAPON_ORDER = {
         "Sidekick", "Bandit Six", "Thumper", "Prairie Lever", "Talon",
         "Bushwhacker", "Ridgeback", "Longhorn", "Riptide", "Glacier",
@@ -4756,9 +4728,6 @@ task.spawn(function()
         return nil
     end
 
-    -- ============================================================
-    -- STATE
-    -- ============================================================
     local eco = _G.ZorxEconomy or {}
     _G.ZorxEconomy = eco
     if type(eco.weapons) ~= "table" then eco.weapons = {} end
@@ -4774,20 +4743,17 @@ task.spawn(function()
     FeatureHooks.autoUpgradeBaseMin    = FeatureHooks.autoUpgradeBaseMin    or {}
 
     -- ============================================================
-    -- AUTO BUY WEAPON LIST (FIX TOTAL, TANPA SCAN POPUP)
+    -- AUTO BUY WEAPON LIST (AUTO-OFF SETELAH BELI)
     -- ============================================================
     local autoBuyWeaponListEnabled = false
-    local buyingWeapon = false
 
     FeatureHooks.autoBuyWeaponList.on = function()
-        -- Validasi: Harus ada minimum
         if not eco.buyWeaponMin or eco.buyWeaponMin <= 0 then
             warn("[Auto Buy Weapon] Gagal ON! Isi kotak 'Minimum' terlebih dahulu.")
             uiOnlyToggles.autoBuyWeaponList = false 
             callFeatureHook("autoBuyWeaponList", "off")
             return
         end
-        
         autoBuyWeaponListEnabled = true
     end
     
@@ -4797,13 +4763,11 @@ task.spawn(function()
 
     task.spawn(function()
         while true do
-            if autoBuyWeaponListEnabled and not buyingWeapon and gunShopBuyRemote then
+            if autoBuyWeaponListEnabled and gunShopBuyRemote then
                 local minPrice = tonumber(eco.buyWeaponMin) or 0
                 local money = scanMoneyOnly()
                 
-                -- Syarat: Uang harus lebih dari 0 dan memenuhi minimum
                 if money > 0 and money >= minPrice then
-                    
                     local toBuy = {}
                     for name, isSel in pairs(eco.weapons) do
                         if isSel then
@@ -4813,28 +4777,22 @@ task.spawn(function()
                     end
 
                     if #toBuy > 0 then
-                        buyingWeapon = true
+                        print(("[Economy] Membeli weapon @ %s..."):format(formatShort(money)))
+                        
                         for _, w in ipairs(toBuy) do
                             if not autoBuyWeaponListEnabled then break end
-                            
-                            -- Nembak remote
-                            local success, err = pcall(function()
+                            pcall(function()
                                 gunShopBuyRemote:FireServer(w.id)
                             end)
-                            
-                            if success then
-                                print(("[Economy] Berhasil nembak beli weapon: %s (ID %d) @ %s")
-                                    :format(w.name, w.id, formatShort(money)))
-                            else
-                                warn("[Economy] Gagal nembak remote: " .. tostring(err))
-                            end
-                            
+                            print(("[Economy] -> Menembak: %s"):format(w.name))
                             task.wait(1.5)
                         end
-                        buyingWeapon = false
                         
-                        -- Setelah beli satu putaran, beri jeda sebelum cek uang lagi
-                        task.wait(1)
+                        -- === AUTO-OFF SETELAH BELI ===
+                        autoBuyWeaponListEnabled = false
+                        uiOnlyToggles.autoBuyWeaponList = false
+                        callFeatureHook("autoBuyWeaponList", "off")
+                        print("[Economy] Pembelian selesai. Auto Buy otomatis OFF.")
                     end
                 end
             end
@@ -4928,8 +4886,6 @@ task.spawn(function()
 
     -- ============================================================
     -- AUTO TRAIN X2 BOOST
-    --   ON  -> TP ke Dummy + loop FireServer(AfkBoost) 20x/detik
-    --   OFF -> stop loop + stop TP
     -- ============================================================
     local autoTrainX2Enabled = false
 
@@ -4952,7 +4908,7 @@ task.spawn(function()
 
     local function doTpToDummy()
         local ok = false
-        for _ = 1, 60 do -- max 30 detik
+        for _ = 1, 60 do 
             if not autoTrainX2Enabled then return end
             local pos = findDummyPos()
             if pos then
@@ -4978,19 +4934,14 @@ task.spawn(function()
 
     FeatureHooks.autoTrainX2Boost.on = function()
         autoTrainX2Enabled = true
-
-        -- 1) TP ke Dummy (task terpisah)
         task.spawn(function()
             doTpToDummy()
         end)
-
-        -- 2) Loop FireServer AfkBoost 20x/detik
         task.spawn(function()
             while autoTrainX2Enabled do
                 if afkBoostRemote then
                     pcall(function() afkBoostRemote:FireServer() end)
                 else
-                    -- coba ambil ulang kalau belum ada
                     local r = RS:FindFirstChild("Remotes")
                     if r then afkBoostRemote = r:FindFirstChild("AfkBoost") end
                 end
