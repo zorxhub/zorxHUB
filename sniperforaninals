@@ -4636,10 +4636,10 @@ task.spawn(function()
 
         createUiOnlySectionLabel("Economy", nextOrder())
 
-        -- Auto Buy Weapon
+        -- Auto Buy Weapon (Diubah namanya jadi Weapon List & Minimum)
         createUiOnlySectionLabel("Auto Buy Weapon", nextOrder())
-        createSelectZoneStyleDropdown("Auto Buy Weapon", "Pilih satu atau beberapa weapon", nextOrder(), "autoBuyWeapon", WEAPON_OPTIONS, eco.weapons)
-        createMinimumTextCard("Buy Minimum", "Ketik minimum harga beli", nextOrder(), "buyWeaponMin")
+        createSelectZoneStyleDropdown("Weapon List", "Pilih satu atau beberapa weapon", nextOrder(), "autoBuyWeapon", WEAPON_OPTIONS, eco.weapons)
+        createMinimumTextCard("Minimum", "Wajib diisi sebelum ON", nextOrder(), "buyWeaponMin")
         createUiOnlyToggle("Auto Buy Weapon List", "Aktifkan untuk mulai beli weapon", nextOrder(), "autoBuyWeaponList")
 
         -- Auto Buy Training
@@ -4654,7 +4654,7 @@ task.spawn(function()
 
         -- Auto Train X2 Boost
         createUiOnlySectionLabel("Auto Train X2 Boost", nextOrder())
-        createUiOnlyToggle("Auto Train X2 Boost", "TP ke Dummy + Auto Fire AfkBoost (Auto-Off)", nextOrder(), "autoTrainX2Boost")
+        createUiOnlyToggle("Auto Train X2 Boost", "TP ke Dummy + Auto Fire AfkBoost", nextOrder(), "autoTrainX2Boost")
 
         -- Fitur lama lain
         for _, item in ipairs({
@@ -4774,14 +4774,23 @@ task.spawn(function()
     FeatureHooks.autoUpgradeBaseMin    = FeatureHooks.autoUpgradeBaseMin    or {}
 
     -- ============================================================
-    -- AUTO BUY WEAPON LIST
+    -- AUTO BUY WEAPON LIST (DIPERBAIKI)
     -- ============================================================
     local autoBuyWeaponListEnabled = false
     local buyingWeapon = false
 
     FeatureHooks.autoBuyWeaponList.on = function()
+        -- Validasi: Harus ada minimum
+        if not eco.buyWeaponMin or eco.buyWeaponMin <= 0 then
+            warn("[Auto Buy Weapon] Gagal ON! Isi kotak 'Minimum' terlebih dahulu.")
+            uiOnlyToggles.autoBuyWeaponList = false -- Kembalikan toggle ke OFF
+            callFeatureHook("autoBuyWeaponList", "off")
+            return
+        end
+        
         autoBuyWeaponListEnabled = true
     end
+    
     FeatureHooks.autoBuyWeaponList.off = function()
         autoBuyWeaponListEnabled = false
     end
@@ -4791,9 +4800,32 @@ task.spawn(function()
             if autoBuyWeaponListEnabled and not buyingWeapon and gunShopBuyRemote then
                 local minPrice = tonumber(eco.buyWeaponMin) or 0
                 local money = scanMoneyOnly()
-                local okToBuy = (money > 0) and (minPrice <= 0 or money >= minPrice)
+                
+                -- Syarat: Uang harus lebih dari 0 dan memenuhi minimum
+                if money > 0 and money >= minPrice then
+                    
+                    -- Deteksi jika player kena popup game ("Walk up to the shop")
+                    local pGui = plr:FindFirstChild("PlayerGui")
+                    local isTooFar = false
+                    if pGui then
+                        for _, obj in ipairs(pGui:GetDescendants()) do
+                            if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+                                if obj.Text:lower():find("walk up to the shop") or obj.Text:lower():find("too far") then
+                                    isTooFar = true
+                                    break
+                                end
+                            end
+                        end
+                    end
 
-                if okToBuy then
+                    if isTooFar then
+                        warn("[Auto Buy Weapon] Terdeteksi popup 'Walk up to the shop'. Auto Buy dimatikan agar anti-stuck.")
+                        autoBuyWeaponListEnabled = false
+                        uiOnlyToggles.autoBuyWeaponList = false
+                        callFeatureHook("autoBuyWeaponList", "off")
+                        return -- Keluar dari loop
+                    end
+
                     local toBuy = {}
                     for name, isSel in pairs(eco.weapons) do
                         if isSel then
@@ -4806,6 +4838,27 @@ task.spawn(function()
                         buyingWeapon = true
                         for _, w in ipairs(toBuy) do
                             if not autoBuyWeaponListEnabled then break end
+                            
+                            -- Cek lagi popup sebelum nembak
+                            if pGui then
+                                for _, obj in ipairs(pGui:GetDescendants()) do
+                                    if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Visible then
+                                        if obj.Text:lower():find("walk up to the shop") or obj.Text:lower():find("too far") then
+                                            isTooFar = true
+                                            break
+                                        end
+                                    end
+                                end
+                            end
+                            
+                            if isTooFar then
+                                warn("[Auto Buy Weapon] Popup muncul saat mau beli. Auto Buy dimatikan.")
+                                autoBuyWeaponListEnabled = false
+                                uiOnlyToggles.autoBuyWeaponList = false
+                                callFeatureHook("autoBuyWeaponList", "off")
+                                break
+                            end
+
                             pcall(function()
                                 gunShopBuyRemote:FireServer(w.id)
                             end)
@@ -4906,7 +4959,9 @@ task.spawn(function()
     end)
 
     -- ============================================================
-    -- AUTO TRAIN X2 BOOST (Auto-Off)
+    -- AUTO TRAIN X2 BOOST
+    --   ON  -> TP ke Dummy + loop FireServer(AfkBoost) 20x/detik
+    --   OFF -> stop loop + stop TP
     -- ============================================================
     local autoTrainX2Enabled = false
 
@@ -4929,7 +4984,7 @@ task.spawn(function()
 
     local function doTpToDummy()
         local ok = false
-        for _ = 1, 60 do
+        for _ = 1, 60 do -- max 30 detik
             if not autoTrainX2Enabled then return end
             local pos = findDummyPos()
             if pos then
@@ -4956,29 +5011,24 @@ task.spawn(function()
     FeatureHooks.autoTrainX2Boost.on = function()
         autoTrainX2Enabled = true
 
-        -- 1) TP ke Dummy
+        -- 1) TP ke Dummy (task terpisah)
         task.spawn(function()
             doTpToDummy()
         end)
 
-        -- 2) Tembak AfkBoost beberapa kali lalu AUTO-OFF
+        -- 2) Loop FireServer AfkBoost 20x/detik
         task.spawn(function()
-            print("[AutoTrainX2] ON - Menembak AfkBoost...")
-            for _ = 1, 10 do -- Tembak 10 kali (sekitar 1 detik)
-                if not autoTrainX2Enabled then break end
+            while autoTrainX2Enabled do
                 if afkBoostRemote then
                     pcall(function() afkBoostRemote:FireServer() end)
+                else
+                    -- coba ambil ulang kalau belum ada
+                    local r = RS:FindFirstChild("Remotes")
+                    if r then afkBoostRemote = r:FindFirstChild("AfkBoost") end
                 end
-                task.wait(0.1)
+                task.wait(0.05)
             end
-            
-            -- Auto-Off
-            if autoTrainX2Enabled then
-                autoTrainX2Enabled = false
-                uiOnlyToggles.autoTrainX2Boost = false -- Matikan visual toggle di UI
-                callFeatureHook("autoTrainX2Boost", "off") -- Panggil fungsi off
-                print("[AutoTrainX2] Selesai tembak. Toggle otomatis OFF.")
-            end
+            print("[AutoTrainX2] Loop AfkBoost berhenti (OFF).")
         end)
     end
 
