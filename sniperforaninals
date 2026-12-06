@@ -3538,7 +3538,7 @@ end)
 print("ZORX Hub - FULL FIX Loaded!")
 
 -- ============================================================
--- AUTO SNIPE FINAL v21 - DEBUG BUILD
+-- ZORX HUB AUTO SNIPE v22 (STABLE, SMOOTH, NO LIMIT)
 -- ============================================================
 local function InstallSnipe()
 
@@ -3548,22 +3548,16 @@ local LocalPlayer = game.Players.LocalPlayer
 
 selectedZones = selectedZones or {}
 
--- ═══════════════════════════════════════════════════════════
-local DEBUG = true   -- ⚠ WAJIB true untuk diagnosa
--- ═══════════════════════════════════════════════════════════
-local SHOT_DELAY     = 0.1
-local WATCH_INTERVAL = 0.3
-local STALE_AFTER    = 15
-local RETRY_AFTER    = 2
+-- ===== PENGATURAN ANTI-LIMIT (SMOOTH) =====
+local SHOT_DELAY     = 0.4   -- Jeda tembak (0.4 detik, aman dari rate limit)
+local WATCH_INTERVAL = 0.8   -- Jeda update zona (jangan terlalu cepat)
+local STALE_AFTER    = 10    -- Buang antrian kalau lebih dari 10 detik
+local RETRY_AFTER    = 3     -- Bisa tembak ID yang sama setelah 3 detik
 
 local SNIPE = {
     active = false, remotes = nil, rarities = {},
     watchLoop = nil, spawnConn = nil, connectedSpawn = nil, gen = 0
 }
-
-local function log(...)
-    if DEBUG then print("[SNIPE]", ...) end
-end
 
 -- ============================================================
 -- REMOTES
@@ -3576,27 +3570,19 @@ local function getRemotes()
     SNIPE.remotes = nil
 
     local rem = SR_Services:FindFirstChild("Remotes")
-    if not rem then
-        log("❌ ReplicatedStorage.Remotes NOT FOUND")
-        return nil
-    end
+    if not rem then return nil end
     local hspawn = rem:FindFirstChild("HerdSpawn")
     local hs = rem:FindFirstChild("HerdShoot")
     local hw = rem:FindFirstChild("HerdWatch")
     local fx = rem:FindFirstChild("ShotFx")
-
-    if not hspawn then log("❌ HerdSpawn missing") end
-    if not hs then log("❌ HerdShoot missing") end
-    if not hw then log("❌ HerdWatch missing") end
-
     if not (hs and hw and hspawn) then return nil end
+    
     SNIPE.remotes = { shoot = hs, watch = hw, spawn = hspawn, fx = fx }
-    log("✅ Remotes OK:", hspawn.ClassName, hs.ClassName, hw.ClassName, "fx=", fx and fx.ClassName or "nil")
     return SNIPE.remotes
 end
 
 -- ============================================================
--- ZONE DATA
+-- DATA ZONA & RARITY
 -- ============================================================
 local ZONE_DATA = {
     [1] = { name = "Farm", rarities = { Common={"Chick","Bunny","Pig"}, Uncommon={"Sheep","Horse","Cow"}, Rare={"Scarecrow","Bull"} }},
@@ -3640,16 +3626,11 @@ for zoneId, zone in pairs(ZONE_DATA) do
         end
     end
 end
-log("📚 ZONE_DATA mapped:", (function() local c=0 for _ in pairs(ANIMAL_RARITY_MAP) do c+=1 end return c end)(), "hewan")
 
 local infoCache = {}
-local warnedUnknown = {}
-local unknownLog = {}
-
 local function getAnimalInfo(name)
     local cName = cleanName(name)
-    local cached = infoCache[cName]
-    if cached then return cached[1], cached[2] end
+    if infoCache[cName] then return infoCache[cName][1], infoCache[cName][2] end
 
     local rar = ANIMAL_RARITY_MAP[cName]
     local zone = ANIMAL_ZONE_MAP[cName]
@@ -3662,14 +3643,8 @@ local function getAnimalInfo(name)
         end
         if bestKey then
             rar, zone = ANIMAL_RARITY_MAP[bestKey], ANIMAL_ZONE_MAP[bestKey]
-            log("🔎 Partial match:", cName, "→", bestKey, "=", rar, "zona", zone)
         else
             rar, zone = "Unknown", nil
-            if not warnedUnknown[cName] then
-                warnedUnknown[cName] = true
-                unknownLog[cName] = true
-                warn("[SNIPE] ⚠ UNKNOWN ANIMAL:", tostring(name), "| cleaned:", cName, "← tambahkan ke ZONE_DATA!")
-            end
         end
     end
     infoCache[cName] = { rar, zone }
@@ -3686,14 +3661,12 @@ local function hasSelectedZones()
 end
 
 -- ============================================================
--- QUEUE
+-- LOGIKA PENEMBAKAN (SMOOTH QUEUE)
 -- ============================================================
 local firingQueue = {}
 local inQueue = {}
 local lastShot = {}
 local isFiring = false
-
-local stats = { spawned=0, matched=0, fired=0, skippedRarity=0, skippedZone=0, skippedUnknown=0 }
 
 local function processFiringQueue()
     if isFiring then return end
@@ -3701,140 +3674,87 @@ local function processFiringQueue()
     local myGen = SNIPE.gen
 
     task.spawn(function()
-        local ok, err = pcall(function()
-            while SNIPE.active and SNIPE.gen == myGen and #firingQueue > 0 do
-                local target = table.remove(firingQueue, 1)
-                inQueue[target.id] = nil
+        while SNIPE.active and SNIPE.gen == myGen and #firingQueue > 0 do
+            local target = table.remove(firingQueue, 1)
+            inQueue[target.id] = nil
 
-                if os.clock() - target.t <= STALE_AFTER then
-                    local R = getRemotes()
-                    if R then
-                        local char = LocalPlayer.Character
-                        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-                        local myPos = hrp and hrp.Position or Vector3.new(0,0,0)
+            if os.clock() - target.t <= STALE_AFTER then
+                local R = getRemotes()
+                if R then
+                    local char = LocalPlayer.Character
+                    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                    local myPos = hrp and hrp.Position or Vector3.new(0,0,0)
 
-                        if R.fx then pcall(function() R.fx:FireServer(myPos) end) end
-                        local okShot = pcall(function() R.shoot:FireServer(target.id, true) end)
-                        lastShot[target.id] = os.clock()
-                        stats.fired += 1
-
-                        log("🔫 FIRE:", target.name, "| rarity:", target.rarity,
-                            "| id:", tostring(target.id), "| age:", string.format("%.2fs", os.clock() - target.t),
-                            "| ok:", tostring(okShot), "| queue:", #firingQueue)
-                        task.wait(SHOT_DELAY)
-                    else
-                        log("⚠ shoot remote hilang, skip", target.name)
-                    end
-                else
-                    log("⏭ STALE skip:", target.name, "age=", string.format("%.1fs", os.clock() - target.t))
+                    if R.fx then pcall(function() R.fx:FireServer(myPos) end) end
+                    pcall(function() R.shoot:FireServer(target.id, true) end)
+                    
+                    lastShot[target.id] = os.clock()
+                    task.wait(SHOT_DELAY) -- Jeda aman anti-limit
                 end
             end
-        end)
-
-        isFiring = false
-        if not ok then warn("[SNIPE] ❌ penembak error:", err) end
-        if SNIPE.active and SNIPE.gen == myGen and #firingQueue > 0 then
-            processFiringQueue()
         end
+        if SNIPE.gen == myGen then isFiring = false end
     end)
 end
 
 local function queueAnimal(id, name)
-    stats.spawned += 1
     if inQueue[id] then return end
     local last = lastShot[id]
     if last and os.clock() - last < RETRY_AFTER then return end
 
     local rar, zoneId = getAnimalInfo(name)
-    stats.matched += 1
 
-    -- Filter rarity
-    if anyRarity() and not SNIPE.rarities[rar] then
-        if rar == "Unknown" then stats.skippedUnknown += 1 else stats.skippedRarity += 1 end
-        log("⏭ SKIP rarity:", name, "| rarity:", rar, "| dipilih:", table.concat((function()
-            local t={} for k,v in pairs(SNIPE.rarities) do if v then table.insert(t,k) end end return t
-        end)(), ","))
-        return
-    end
+    -- Filter Rarity
+    if anyRarity() and not SNIPE.rarities[rar] then return end
 
-    -- Filter zona
+    -- Filter Zona
     if hasSelectedZones() then
         local zoneName = zoneId and ZONE_DATA[zoneId] and ZONE_DATA[zoneId].name
         if not (zoneId and (selectedZones["Zona " .. tostring(zoneId)] or (zoneName and selectedZones[zoneName]))) then
-            stats.skippedZone += 1
-            log("⏭ SKIP zona:", name, "| zoneId:", tostring(zoneId), "| zoneName:", tostring(zoneName))
             return
         end
     end
 
     inQueue[id] = true
-    table.insert(firingQueue, { id=id, name=name, rarity=rar, rank=RARITY_RANK[rar] or 0, t=os.clock() })
-    table.sort(firingQueue, function(a,b)
+    table.insert(firingQueue, { id = id, name = name, rank = RARITY_RANK[rar] or 0, t = os.clock() })
+    table.sort(firingQueue, function(a, b)
         if a.rank ~= b.rank then return a.rank > b.rank end
         return a.t < b.t
     end)
-    log("📥 QUEUE:", name, "| rarity:", rar, "| id:", tostring(id), "| total queue:", #firingQueue)
     processFiringQueue()
 end
 
 -- ============================================================
--- SPAWN LISTENER + RAW DIAGNOSTIC
+-- LISTENER SPAWN
 -- ============================================================
-local function dumpStructure(v, prefix, depth)
-    if type(v) ~= "table" or depth > 2 then return end
-    for k, val in pairs(v) do
-        local key = prefix .. "." .. tostring(k)
-        if type(val) == "table" then
-            log("   ", key, "= <table>")
-            dumpStructure(val, key, depth + 1)
-        else
-            log("   ", key, "=", tostring(val))
-        end
-    end
-end
-
 local function extractAnimals(v, depth)
     if type(v) ~= "table" or depth > 3 then return end
     local id = v.Id or v.id or v.ID or v.animalId or v.AnimalId
     local name = v.Name or v.name or v.AnimalName or v.animalName or v.DisplayName
     if id ~= nil and type(name) == "string" and name ~= "" then
-        log("🐾 EXTRACT: id=", tostring(id), " name=", name)
         queueAnimal(id, name)
         return
     end
-    for _, child in pairs(v) do
-        extractAnimals(child, depth + 1)
-    end
+    for _, child in pairs(v) do extractAnimals(child, depth + 1) end
 end
 
-local spawnCount = 0
 local function connectSpawn()
     if SNIPE.spawnConn then SNIPE.spawnConn:Disconnect(); SNIPE.spawnConn = nil end
     local R = getRemotes()
-    if not R then log("❌ connectSpawn: no remotes") return end
+    if not R then return end
 
     SNIPE.connectedSpawn = R.spawn
     SNIPE.spawnConn = R.spawn.OnClientEvent:Connect(function(...)
         if not SNIPE.active then return end
-        spawnCount += 1
         local args = table.pack(...)
-        log("📥 HerdSpawn #"..spawnCount, "| argCount:", args.n)
-        if DEBUG and spawnCount <= 3 then
-            for i = 1, args.n do
-                log("   arg["..i.."] type:", type(args[i]))
-                if type(args[i]) == "table" then dumpStructure(args[i], "arg"..i, 0) end
-            end
-        end
-        local ok, err = pcall(function()
+        pcall(function()
             for i = 1, args.n do extractAnimals(args[i], 0) end
         end)
-        if not ok then warn("[SNIPE] ❌ extract error:", err) end
     end)
-    log("✅ Spawn listener connected")
 end
 
 -- ============================================================
--- START / STOP
+-- START/STOP
 -- ============================================================
 local function buildZoneArray()
     local zonesArr = {}
@@ -3859,66 +3779,37 @@ local function stopSnipe()
     if SNIPE.spawnConn then SNIPE.spawnConn:Disconnect(); SNIPE.spawnConn = nil end
     SNIPE.connectedSpawn = nil
     if SNIPE.watchLoop then pcall(task.cancel, SNIPE.watchLoop); SNIPE.watchLoop = nil end
-    log("⏹ STOPPED")
 end
 
 local function startSnipe()
     local R = getRemotes()
-    if not R then
-        warn("[SNIPE] ❌ Remote tidak ada! Cek ReplicatedStorage.Remotes")
-        return false, "Remote tidak ada!"
-    end
+    if not R then return false, "Remote tidak ada!" end
 
     stopSnipe()
     SNIPE.active = true
     local myGen = SNIPE.gen
     connectSpawn()
 
-    local zonesArr = buildZoneArray()
-    log("▶ START | gen:", myGen, "| zones:", table.concat(zonesArr, ","),
-        "| rarities:", (function()
-            local t={} for k,v in pairs(SNIPE.rarities) do if v then table.insert(t,k) end end
-            return #t==0 and "(ALL)" or table.concat(t, ",")
-        end)())
-
     SNIPE.watchLoop = task.spawn(function()
-        local tickCount = 0
         while SNIPE.active and SNIPE.gen == myGen do
-            tickCount += 1
-            local ok, err = pcall(function()
-                local RM = getRemotes()
-                if RM then
-                    if SNIPE.connectedSpawn ~= RM.spawn then connectSpawn() end
-                    RM.watch:FireServer(buildZoneArray())
-                end
-            end)
-            if not ok then warn("[SNIPE] ❌ watch error:", err) end
-
-            -- Status tiap 10 watch (≈3 detik)
-            if tickCount % 10 == 0 then
-                log("📊 STATUS | spawns:", spawnCount, "| queued:", stats.spawned,
-                    "| fired:", stats.fired, "| skipR:", stats.skippedRarity,
-                    "| skipZ:", stats.skippedZone, "| unknown:", stats.skippedUnknown,
-                    "| queue:", #firingQueue)
-                if spawnCount == 0 and tickCount == 10 then
-                    warn("[SNIPE] ⚠ 3 detik berjalan, TIDAK ADA HerdSpawn. Kemungkinan: (1) nama remote beda, (2) server tidak push event ke client, (3) kamu belum pilih zona.")
-                end
+            local RM = getRemotes()
+            if RM then
+                if SNIPE.connectedSpawn ~= RM.spawn then connectSpawn() end
+                RM.watch:FireServer(buildZoneArray())
             end
 
             local now = os.clock()
             for id, t in pairs(lastShot) do
                 if now - t > 60 then lastShot[id] = nil end
             end
-
             task.wait(WATCH_INTERVAL)
         end
     end)
-
     return true
 end
 
 -- ============================================================
--- PANEL UI (tidak berubah)
+-- UI PANEL (ZORX HUB)
 -- ============================================================
 local function loadSniperPanel()
     clearContent()
@@ -3949,8 +3840,8 @@ local function loadSniperPanel()
         end)
     end
 
+    -- ZONA
     createUiOnlySectionLabel("FARM", order); order += 1
-
     local dropdownRow = Instance.new("Frame")
     dropdownRow.Size = UDim2.new(1, -10, 0, 42)
     dropdownRow.BackgroundColor3 = Colors.Slot
@@ -4008,7 +3899,6 @@ local function loadSniperPanel()
     popup.ClipsDescendants = true
     popup.Parent = PopupLayer
     zPopupFrame = popup
-
     Instance.new("UICorner", popup).CornerRadius = UDim.new(0, 5)
     local popupStroke = Instance.new("UIStroke", popup)
     popupStroke.Color = Colors.Stroke
@@ -4026,21 +3916,15 @@ local function loadSniperPanel()
     popupScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
     popupScroll.ZIndex = 101
     popupScroll.Parent = popup
-
     local popupList = Instance.new("UIListLayout", popupScroll)
     popupList.SortOrder = Enum.SortOrder.LayoutOrder
     popupList.Padding = UDim.new(0, 3)
-
     local popupPad = Instance.new("UIPadding", popupScroll)
-    popupPad.PaddingTop = UDim.new(0, 5)
-    popupPad.PaddingBottom = UDim.new(0, 5)
-    popupPad.PaddingLeft = UDim.new(0, 5)
-    popupPad.PaddingRight = UDim.new(0, 5)
+    popupPad.PaddingTop = UDim.new(0, 5); popupPad.PaddingBottom = UDim.new(0, 5)
+    popupPad.PaddingLeft = UDim.new(0, 5); popupPad.PaddingRight = UDim.new(0, 5)
 
     local zoneList = {"None"}
-    for i = 1, 18 do
-        table.insert(zoneList, ZONE_DATA[i] and ZONE_DATA[i].name or ("Zona " .. i))
-    end
+    for i = 1, 18 do table.insert(zoneList, ZONE_DATA[i] and ZONE_DATA[i].name or ("Zona " .. i)) end
 
     local function updateZoneDisplay()
         local count = 0
@@ -4093,8 +3977,8 @@ local function loadSniperPanel()
     end)
     updateZoneDisplay()
 
+    -- RARITY
     createUiOnlySectionLabel("RARITY", order); order += 1
-
     local rarRow = Instance.new("Frame")
     rarRow.Size = UDim2.new(1, -10, 0, 42)
     rarRow.BackgroundColor3 = Colors.Slot
@@ -4153,7 +4037,6 @@ local function loadSniperPanel()
     rPopup.ClipsDescendants = true
     rPopup.Parent = PopupLayer
     rPopupFrame = rPopup
-
     Instance.new("UICorner", rPopup).CornerRadius = UDim.new(0, 5)
     local rpStroke = Instance.new("UIStroke", rPopup)
     rpStroke.Color = Colors.Stroke
@@ -4171,16 +4054,12 @@ local function loadSniperPanel()
     rScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
     rScroll.ZIndex = 101
     rScroll.Parent = rPopup
-
     local rList = Instance.new("UIListLayout", rScroll)
     rList.SortOrder = Enum.SortOrder.LayoutOrder
     rList.Padding = UDim.new(0, 3)
-
     local rPad = Instance.new("UIPadding", rScroll)
-    rPad.PaddingTop = UDim.new(0, 5)
-    rPad.PaddingBottom = UDim.new(0, 5)
-    rPad.PaddingLeft = UDim.new(0, 5)
-    rPad.PaddingRight = UDim.new(0, 5)
+    rPad.PaddingTop = UDim.new(0, 5); rPad.PaddingBottom = UDim.new(0, 5)
+    rPad.PaddingLeft = UDim.new(0, 5); rPad.PaddingRight = UDim.new(0, 5)
 
     local function getAvailableRarities()
         local available = {}
@@ -4191,9 +4070,7 @@ local function loadSniperPanel()
                 for rar, _ in pairs(ZONE_DATA[i].rarities) do available[rar] = true end
             end
         end
-        if not hasZone then
-            for _, rar in ipairs(RARITY_LIST) do available[rar] = true end
-        end
+        if not hasZone then for _, rar in ipairs(RARITY_LIST) do available[rar] = true end end
         return available
     end
 
@@ -4206,9 +4083,7 @@ local function loadSniperPanel()
     local function refreshRarityPopup()
         for _, child in ipairs(rScroll:GetChildren()) do if child:IsA("TextButton") then child:Destroy() end end
         local available = getAvailableRarities()
-        for rar, sel in pairs(SNIPE.rarities) do
-            if sel and not available[rar] then SNIPE.rarities[rar] = nil end
-        end
+        for rar, sel in pairs(SNIPE.rarities) do if sel and not available[rar] then SNIPE.rarities[rar] = nil end end
         updateRarityDisplay()
         for index, rar in ipairs(RARITY_LIST) do
             if available[rar] then
@@ -4228,6 +4103,7 @@ local function loadSniperPanel()
                 item.Parent = rScroll
                 Instance.new("UICorner", item).CornerRadius = UDim.new(0, 4)
                 Instance.new("UIPadding", item).PaddingLeft = UDim.new(0, 8)
+
                 item.MouseButton1Click:Connect(function()
                     SNIPE.rarities[rar] = not SNIPE.rarities[rar] or nil
                     updateRarityDisplay()
@@ -4253,8 +4129,8 @@ local function loadSniperPanel()
     end)
     updateRarityDisplay()
 
+    -- AUTOMATIC SNIPE
     createUiOnlySectionLabel("Automatic Snipe", order); order += 1
-
     local card = Instance.new("Frame")
     card.Size = UDim2.new(1, -10, 0, 44)
     card.BackgroundColor3 = Colors.Slot
@@ -4263,7 +4139,6 @@ local function loadSniperPanel()
     card.ClipsDescendants = false
     card.Parent = Scroll
     Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
-
     local stroke = Instance.new("UIStroke", card)
     stroke.Color = ThemeColors[ActiveTheme].border
     stroke.Thickness = 1
@@ -4287,7 +4162,7 @@ local function loadSniperPanel()
     descLabel.Size = UDim2.new(1, -62, 0, 18)
     descLabel.Position = UDim2.new(0, 10, 0, 22)
     descLabel.BackgroundTransparency = 1
-    descLabel.Text = "DEBUG MODE - cek F9 console"
+    descLabel.Text = "Stable & Anti-Limit"
     descLabel.TextColor3 = Colors.SubText
     descLabel.Font = Enum.Font.Gotham
     descLabel.TextSize = 9
@@ -4312,7 +4187,6 @@ local function loadSniperPanel()
     toggle.ZIndex = 5
     toggle.Parent = card
     Instance.new("UICorner", toggle).CornerRadius = UDim.new(0, 6)
-
     local toggleStroke = Instance.new("UIStroke", toggle)
     toggleStroke.Color = enabled and Color3.fromRGB(246, 246, 250) or Color3.fromRGB(100, 100, 112)
     toggleStroke.Thickness = 1.25
@@ -4328,7 +4202,7 @@ local function loadSniperPanel()
                 descLabel.Text = "⚠ " .. err
                 descLabel.TextColor3 = Colors.Red
                 task.wait(2)
-                descLabel.Text = "DEBUG MODE - cek F9 console"
+                descLabel.Text = "Stable & Anti-Limit"
                 descLabel.TextColor3 = Colors.SubText
                 return
             end
@@ -4341,8 +4215,12 @@ local function loadSniperPanel()
     end)
 end
 
+-- [FIX TOTAL] Hapus tombol lama jika ada, agar tidak dobel saat re-execute
+local existing = game:GetService("CoreGui"):FindFirstChild("SniperBtn")
+if existing then existing:Destroy() end
+
 createSidebarButton("Sniper", 1, "76551269066313", loadSniperPanel)
-print("[SNIPE] 🔍 v21 DEBUG BUILD - buka F9 dan laporkan log")
+print("[SNIPE] ✅ v22 STABLE MODE Active - Anti Limit!")
 
 end
 InstallSnipe()
