@@ -4774,7 +4774,7 @@ task.spawn(function()
     FeatureHooks.autoUpgradeBaseMin    = FeatureHooks.autoUpgradeBaseMin    or {}
 
     -- ============================================================
-    -- AUTO BUY WEAPON LIST (FIX: ANTI FALSE-POSITIVE POPUP)
+    -- AUTO BUY WEAPON LIST (FIX TOTAL, TANPA SCAN POPUP)
     -- ============================================================
     local autoBuyWeaponListEnabled = false
     local buyingWeapon = false
@@ -4804,30 +4804,6 @@ task.spawn(function()
                 -- Syarat: Uang harus lebih dari 0 dan memenuhi minimum
                 if money > 0 and money >= minPrice then
                     
-                    -- Deteksi popup game hanya pada UI yang BENAR-BENAR VISIBLE
-                    local pGui = plr:FindFirstChild("PlayerGui")
-                    local isTooFar = false
-                    if pGui then
-                        for _, obj in ipairs(pGui:GetDescendants()) do
-                            if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Visible then
-                                local txt = obj.Text:lower()
-                                -- Hanya deteksi jika popup muncul di tengah layar (biasanya Parent-nya Frame besar)
-                                if (txt:find("walk up to the shop") or txt:find("too far")) and obj.AbsoluteSize.X > 100 then
-                                    isTooFar = true
-                                    break
-                                end
-                            end
-                        end
-                    end
-
-                    if isTooFar then
-                        warn("[Auto Buy Weapon] Terdeteksi popup 'Walk up to the shop'. Auto Buy dimatikan.")
-                        autoBuyWeaponListEnabled = false
-                        uiOnlyToggles.autoBuyWeaponList = false
-                        callFeatureHook("autoBuyWeaponList", "off")
-                        return
-                    end
-
                     local toBuy = {}
                     for name, isSel in pairs(eco.weapons) do
                         if isSel then
